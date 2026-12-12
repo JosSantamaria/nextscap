@@ -1,0 +1,11 @@
+/target
+**/target
+*.log
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+node_modules/
+dist/
+coverage/
