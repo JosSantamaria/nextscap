@@ -737,6 +737,7 @@ mod tests {
                 tailoring: None,
             }),
             tailor: None,
+            pending_archive: None,
         };
         let (xml, name) = tailoring_xml(&inner, &t);
         assert_eq!(name, "xccdf_t_profile_mine.xml");

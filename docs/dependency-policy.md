@@ -16,3 +16,17 @@ Goal: few, stable, auditable dependencies. Prefer the standard library.
 
 ## Tooling
 `cargo deny check`, `cargo vet`, SBOM generation in CI, gitleaks, REUSE lint.
+
+## Workbench-only dependencies (separate Cargo workspace)
+
+The desktop app lives in its own workspace (`apps/workbench/src-tauri`) so its larger dependency
+tree never reaches the core. Additions there, with the reason std is not enough:
+
+| Crate | Why |
+|---|---|
+| `ureq` (rustls, no default features) | HTTPS client for the optional content download. Blocking, small, no async runtime. Redirects are followed by hand so each hop is checked against the host allowlist. |
+| `sha2` | SHA-512 to verify a published checksum while streaming a download. |
+| `zip` (deflate only) | Lists and extracts the XML files of a downloaded release archive. Entry names are flattened and sanitized; extraction never overwrites. |
+| `serde_json` | Already pulled in by Tauri; used for settings and the release metadata. |
+
+Network use is off until the user turns it on, and only the hosts in `content.rs` are reachable.

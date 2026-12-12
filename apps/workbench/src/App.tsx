@@ -28,6 +28,7 @@ import {
   tailorView,
   tailoringDeleteProfile,
 } from "./api";
+import { ContentLibrary } from "./ContentLibrary";
 import { Diagnostics } from "./Diagnostics";
 import { SourceView } from "./SourceView";
 import { Splitter } from "./Splitter";
@@ -73,6 +74,7 @@ export function App() {
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   const [tailoringInfo, setTailoringInfo] = useState<TailoringDto | null>(null);
   const [startBase, setStartBase] = useState<string | undefined>(undefined);
+  const [library, setLibrary] = useState(false);
   const [activeId, setActiveId] = useState<string>("");
   const [previewProfile, setPreviewProfile] = useState<string>("");
   const [previewIds, setPreviewIds] = useState<Set<string> | null>(null);
@@ -398,6 +400,9 @@ export function App() {
         <button className="primary" onClick={() => guarded(() => void onOpen())} disabled={busy}>
           {busy ? "Working…" : "Open SCAP file…"}
         </button>
+        <button onClick={() => setLibrary(true)} disabled={busy}>
+          Get content…
+        </button>
         {benchComp?.benchmark && (
           <button onClick={() => guarded(() => void onLoadTailoring())} disabled={busy}>
             Load tailoring…
@@ -429,6 +434,17 @@ export function App() {
         )}
       </header>
 
+      {library && (
+        <ContentLibrary
+          onClose={() => setLibrary(false)}
+          onOpened={(o) =>
+            guarded(() => {
+              setLibrary(false);
+              applyOutcome(o);
+            })
+          }
+        />
+      )}
       {tailor && (
         <TailorBar
           view={tailor}

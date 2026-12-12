@@ -232,3 +232,67 @@ export const profilePreview = (componentId: string, profileId: string): Promise<
 /** Removes a profile from the loaded tailoring. Null when no profiles remain. */
 export const tailoringDeleteProfile = (profileId: string): Promise<TailoringDto | null> =>
   invoke<TailoringDto | null>("tailoring_delete_profile", { profileId });
+
+// ── content library ───────────────────────────────────────────────────────
+
+export interface SourceDto {
+  id: string;
+  name: string;
+  vendor: string;
+  pageUrl: string;
+  description: string;
+  licenseNote: string | null;
+  canDownload: boolean;
+}
+
+export interface ContentFileDto {
+  name: string;
+  size: number;
+}
+
+export interface ContentInfo {
+  dir: string;
+  isDefault: boolean;
+  portable: boolean;
+  downloadsEnabled: boolean;
+  files: ContentFileDto[];
+  sources: SourceDto[];
+}
+
+export interface ArchiveEntry {
+  name: string;
+  size: number;
+}
+
+export interface ArchiveDto {
+  name: string;
+  version: string;
+  checksum: string;
+  entries: ArchiveEntry[];
+}
+
+export const contentInfo = (): Promise<ContentInfo> => invoke<ContentInfo>("content_info");
+export const contentSetDownloads = (enabled: boolean): Promise<ContentInfo> =>
+  invoke<ContentInfo>("content_set_downloads", { enabled });
+export const contentChooseFolder = (): Promise<ContentInfo | null> =>
+  invoke<ContentInfo | null>("content_choose_folder");
+export const contentResetFolder = (): Promise<ContentInfo> =>
+  invoke<ContentInfo>("content_reset_folder");
+export const contentOpenFolder = (): Promise<void> => invoke<void>("content_open_folder");
+export const contentOpenPage = (sourceId: string): Promise<void> =>
+  invoke<void>("content_open_page", { sourceId });
+export const contentOpenFile = (name: string): Promise<OpenOutcome> =>
+  invoke<OpenOutcome>("content_open_file", { name });
+export const contentFetch = (sourceId: string): Promise<ArchiveDto> =>
+  invoke<ArchiveDto>("content_fetch", { sourceId });
+export const contentExtract = (entries: string[]): Promise<ContentInfo> =>
+  invoke<ContentInfo>("content_extract", { entries });
+export const contentDiscard = (): Promise<void> => invoke<void>("content_discard");
+
+/** Download progress events: [bytesDone, totalBytes | null]. Returns an unsubscribe function. */
+export async function onContentProgress(
+  cb: (done: number, total: number | null) => void,
+): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<[number, number | null]>("content-progress", (e) => cb(e.payload[0], e.payload[1]));
+}

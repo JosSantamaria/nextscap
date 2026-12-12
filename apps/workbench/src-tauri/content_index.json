@@ -1,0 +1,42 @@
+[
+  {
+    "id": "ssg",
+    "name": "SCAP Security Guide (ComplianceAsCode)",
+    "vendor": "ComplianceAsCode project",
+    "pageUrl": "https://github.com/ComplianceAsCode/content/releases",
+    "description": "Community-maintained SCAP content for many Linux distributions, built as Source DataStreams (ssg-*-ds.xml). The release is a large zip; you choose which DataStreams to keep.",
+    "licenseNote": "The repository is BSD-3-Clause. Built content can include material derived from third-party benchmarks, so check the terms before redistributing it.",
+    "githubRelease": { "repo": "ComplianceAsCode/content", "assetPrefix": "scap-security-guide-", "assetSuffix": ".zip" }
+  },
+  {
+    "id": "disa-stig",
+    "name": "DISA STIG SCAP benchmarks",
+    "vendor": "DISA Cyber Exchange",
+    "pageUrl": "https://public.cyber.mil/stigs/scap/",
+    "description": "Security Technical Implementation Guides published as SCAP content. Download from the site, then add the extracted XML to your content folder.",
+    "licenseNote": "Published by DISA for public use. The site can redirect to a login or require a DoD-trusted certificate depending on your network."
+  },
+  {
+    "id": "nist-ncp",
+    "name": "NIST National Checklist Program repository",
+    "vendor": "NIST",
+    "pageUrl": "https://ncp.nist.gov/repository",
+    "description": "Searchable repository of checklists, including SCAP content contributed by vendors and communities."
+  },
+  {
+    "id": "suse-oval",
+    "name": "SUSE OVAL vulnerability definitions",
+    "vendor": "SUSE",
+    "pageUrl": "https://ftp.suse.com/pub/projects/security/oval/",
+    "description": "OVAL definitions that SUSE publishes for vulnerability checks. These are not CIS or STIG benchmarks, but SCAP content for SUSE systems often refers to them.",
+    "licenseNote": "Check SUSE's terms of use."
+  },
+  {
+    "id": "cis",
+    "name": "CIS Benchmarks (SCAP-compatible downloads)",
+    "vendor": "Center for Internet Security",
+    "pageUrl": "https://www.cisecurity.org/cis-benchmarks",
+    "description": "CIS distributes its benchmarks under its own license and terms. NextSCAP never downloads them: get them from CIS and put the file in your content folder.",
+    "licenseNote": "Restricted license. Not downloaded or redistributed by NextSCAP."
+  }
+]

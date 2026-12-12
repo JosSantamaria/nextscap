@@ -98,3 +98,22 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .sidebar-tools { display: grid; gap: 6px; padding: 8px; }
 .sidebar-tools select, .sidebar-tools input { width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 .sidebar-tools .hint { color: var(--muted); font-size: 12px; }
+
+/* ── content library ───────────────────────────────────────────────────── */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.modal { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; width: min(820px, 94vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.modal > header { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.modal h2 { margin: 0; font-size: 15px; }
+.modal h3 { margin: 16px 0 6px; font-size: 13px; }
+.modal-body { overflow: auto; padding: 4px 16px 16px; }
+.modal button { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+.modal button.primary { background: var(--accent); color: var(--accent-text); border: 0; }
+.modal button:disabled { opacity: .5; cursor: default; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.folder code { background: var(--panel); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+.files, .sources { list-style: none; margin: 0; padding: 0; }
+.files li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.sources li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.sources p { margin: 4px 0; }
+.archive { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.archive .files { max-height: 220px; overflow: auto; }

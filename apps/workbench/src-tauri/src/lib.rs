@@ -8,6 +8,7 @@
 //! SCAP content is parsed with the hardened parser and stays in Rust memory;
 //! the UI requests bounded source fragments by offset.
 
+mod content;
 mod dto;
 mod tailoring;
 
@@ -41,6 +42,8 @@ pub(crate) struct Loaded {
 pub(crate) struct Inner {
     pub(crate) loaded: Option<Loaded>,
     pub(crate) tailor: Option<tailoring::Tailor>,
+    /// Archive downloaded by the content library, waiting for the user to pick files from it.
+    pub(crate) pending_archive: Option<std::path::PathBuf>,
 }
 
 /// Files passed on the command line (`nextscap-workbench content.xml [tailoring.xml]`). They come
@@ -148,7 +151,7 @@ fn fragment(bytes: &[u8], start: usize, end: usize) -> Result<Fragment, String> 
 /// Result of opening a file.
 #[derive(serde::Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-enum OpenOutcome {
+pub(crate) enum OpenOutcome {
     /// A document replaced the current one.
     Document { doc: Box<DocDto> },
     /// A Tailoring file was added on top of the current benchmark.
@@ -158,7 +161,7 @@ enum OpenOutcome {
 /// Loads `path`. A Tailoring file is applied on top of the loaded benchmark (keeping every
 /// benchmark profile available) when there is one; otherwise it is shown as a document.
 /// With `tailoring_only`, anything that is not a Tailoring file is rejected.
-async fn load_into_state(
+pub(crate) async fn load_into_state(
     state: &State<'_, AppState>,
     path: std::path::PathBuf,
     tailoring_only: bool,
@@ -305,7 +308,17 @@ pub fn run() {
             tailoring::tailor_edit_profile,
             tailoring::set_active_component,
             tailoring::profile_preview,
-            tailoring::tailoring_delete_profile
+            tailoring::tailoring_delete_profile,
+            content::content_info,
+            content::content_set_downloads,
+            content::content_choose_folder,
+            content::content_reset_folder,
+            content::content_open_folder,
+            content::content_open_page,
+            content::content_open_file,
+            content::content_fetch,
+            content::content_extract,
+            content::content_discard
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

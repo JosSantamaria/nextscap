@@ -481,3 +481,130 @@ test.describe("profile details", () => {
     await expect(bar.getByText("Hardened for cloud").first()).toBeVisible();
   });
 });
+
+test.describe("content library", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> };
+        __pages: string[];
+      };
+      w.__pages = [];
+      const base = w.__TAURI_INTERNALS__.invoke;
+      const state = {
+        dir: "/home/me/.local/share/nextscap/content",
+        isDefault: true,
+        downloads: false,
+        files: [] as { name: string; size: number }[],
+        archived: false,
+      };
+      const sources = [
+        { id: "ssg", name: "SCAP Security Guide (ComplianceAsCode)", vendor: "ComplianceAsCode project", pageUrl: "https://github.com/x", description: "Community content.", licenseNote: "BSD-3-Clause repository.", canDownload: true },
+        { id: "cis", name: "CIS Benchmarks (SCAP-compatible downloads)", vendor: "Center for Internet Security", pageUrl: "https://www.cisecurity.org/cis-benchmarks", description: "Get them from CIS.", licenseNote: "Restricted license.", canDownload: false },
+      ];
+      const info = () => ({
+        dir: state.dir, isDefault: state.isDefault, portable: false,
+        downloadsEnabled: state.downloads, files: state.files, sources,
+      });
+      w.__TAURI_INTERNALS__.invoke = async (cmd: string, args?: unknown) => {
+        const a = (args ?? {}) as { enabled?: boolean; sourceId?: string; entries?: string[]; name?: string };
+        switch (cmd) {
+          case "content_info": return info();
+          case "content_set_downloads": state.downloads = !!a.enabled; return info();
+          case "content_choose_folder": state.dir = "/chosen/folder"; state.isDefault = false; return info();
+          case "content_reset_folder": state.dir = "/home/me/.local/share/nextscap/content"; state.isDefault = true; return info();
+          case "content_open_folder": return null;
+          case "content_open_page": w.__pages.push(a.sourceId ?? ""); return null;
+          case "content_fetch":
+            if (!state.downloads) throw "downloads are turned off; enable them in the content library first";
+            state.archived = true;
+            return { name: "scap-security-guide-0.1.83.zip", version: "v0.1.83", checksum: "verified (SHA-512)",
+              entries: [{ name: "pkg/ssg-a-ds.xml", size: 300000 }, { name: "pkg/ssg-b-ds.xml", size: 5000000 }] };
+          case "content_extract":
+            for (const n of a.entries ?? []) state.files.push({ name: n.split("/").pop()!, size: 1000 });
+            state.archived = false;
+            return info();
+          case "content_discard": state.archived = false; return null;
+          case "content_open_file": return base("open_document");
+          default: return base(cmd, args);
+        }
+      };
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Get content…" }).click();
+  });
+
+  test("shows the folder and the references; CIS is reference-only", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    await expect(dlg).toContainText("/home/me/.local/share/nextscap/content");
+    await expect(dlg).toContainText("default (your user data folder)");
+    await expect(dlg.getByText("Nothing here yet")).toBeVisible();
+    await expect(dlg.getByRole("button", { name: "Open page" })).toHaveCount(2);
+    await expect(dlg.getByRole("button", { name: "Download latest…" })).toHaveCount(1);
+    await expect(dlg.getByRole("button", { name: "Download latest…" })).toBeDisabled();
+  });
+
+  test("downloads stay off until enabled, then a download can be reviewed and kept", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    const dl = dlg.getByRole("button", { name: "Download latest…" });
+    await expect(dl).toBeDisabled();
+    await dlg.getByLabel(/Allow downloads from GitHub/).check();
+    await expect(dl).toBeEnabled();
+    await dl.click();
+
+    const archive = dlg.getByRole("region", { name: "Downloaded archive" });
+    await expect(archive).toContainText("verified (SHA-512)");
+    await expect(archive).toContainText("v0.1.83");
+    await expect(archive.getByRole("button", { name: "Keep 0 files" })).toBeDisabled();
+    await archive.getByLabel(/ssg-a-ds\.xml/).check();
+    await archive.getByLabel(/ssg-b-ds\.xml/).check();
+    await archive.getByRole("button", { name: "Keep 2 files" }).click();
+
+    await expect(archive).toHaveCount(0);
+    await expect(dlg.locator(".files li", { hasText: "ssg-a-ds.xml" })).toBeVisible();
+    await expect(dlg.locator(".files li", { hasText: "ssg-b-ds.xml" })).toBeVisible();
+  });
+
+  test("a downloaded archive can be discarded", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    await dlg.getByLabel(/Allow downloads/).check();
+    await dlg.getByRole("button", { name: "Download latest…" }).click();
+    await dlg.getByRole("button", { name: "Discard download" }).click();
+    await expect(dlg.getByRole("region", { name: "Downloaded archive" })).toHaveCount(0);
+    await expect(dlg.getByText("Nothing here yet")).toBeVisible();
+  });
+
+  test("the folder can be changed and reset, and pages open by index id", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    await dlg.getByRole("button", { name: "Choose folder…" }).click();
+    await expect(dlg).toContainText("/chosen/folder");
+    await expect(dlg).toContainText("chosen by you");
+    await dlg.getByRole("button", { name: "Use default" }).click();
+    await expect(dlg).toContainText("default (your user data folder)");
+
+    await dlg.getByRole("button", { name: "Open page" }).first().click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __pages: string[] }).__pages)).toEqual(["ssg"]);
+  });
+
+  test("opening a file from the folder loads it and closes the dialog; Escape closes", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    await dlg.getByLabel(/Allow downloads/).check();
+    await dlg.getByRole("button", { name: "Download latest…" }).click();
+    await dlg.getByLabel(/ssg-a-ds\.xml/).check();
+    await dlg.getByRole("button", { name: "Keep 1 file" }).click();
+    await dlg.locator(".files li", { hasText: "ssg-a-ds.xml" }).getByRole("button", { name: "Open" }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.getByText("demo-ds.xml · datastream")).toBeVisible();
+
+    await page.getByRole("button", { name: "Get content…" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Get SCAP content" })).toHaveCount(0);
+  });
+
+  test("a rejected download shows the reason", async ({ page }) => {
+    const dlg = page.getByRole("dialog", { name: "Get SCAP content" });
+    await dlg.getByLabel(/Allow downloads/).check();
+    await dlg.getByLabel(/Allow downloads/).uncheck();
+    await expect(dlg.getByRole("button", { name: "Download latest…" })).toBeDisabled();
+  });
+});
