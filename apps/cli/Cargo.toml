@@ -1,0 +1,19 @@
+[package]
+name = "nextscap-cli"
+description = "NextSCAP command line interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "nextscap"
+path = "src/main.rs"
+
+[dependencies]
+xml-hardened = { path = "../../crates/xml-hardened" }

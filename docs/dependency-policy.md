@@ -10,7 +10,7 @@ Goal: few, stable, auditable dependencies. Prefer the standard library.
 5. Dependabot proposes updates; a human reviews them.
 
 ## Approved baseline (planned)
-- Rust: serde, a read-only XML parser without DTD support (roxmltree, to be evaluated in Task 2), rustls, tonic/prost, rusqlite, ed25519, official Windows crates, Tauri 2.
+- Rust: serde, a read-only XML parser without DTD support (roxmltree 0.21, adopted in Task 2: no required dependencies, DTD disabled, node limit), rustls, tonic/prost, rusqlite, ed25519, official Windows crates, Tauri 2.
 - Go: standard library, pgx, Ent, Atlas, connect-go, nats.go, go-oidc.
 - UI: React, CodeMirror 6, Vite.
 
