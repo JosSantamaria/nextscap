@@ -39,7 +39,11 @@ impl Effective {
 }
 
 /// Profiles to apply, root ancestor first, `profile` last.
-fn chain(b: &Benchmark, profile: &TailoredProfile) -> Result<Vec<TailoredProfile>, TailorError> {
+fn chain(
+    b: &Benchmark,
+    extra: &[TailoredProfile],
+    profile: &TailoredProfile,
+) -> Result<Vec<TailoredProfile>, TailorError> {
     let mut out = vec![profile.clone()];
     let mut seen: HashSet<String> = HashSet::new();
     seen.insert(profile.id.clone());
@@ -48,12 +52,16 @@ fn chain(b: &Benchmark, profile: &TailoredProfile) -> Result<Vec<TailoredProfile
         if !seen.insert(id.clone()) {
             return Err(TailorError::InheritanceCycle(id));
         }
-        let p = b
-            .profiles
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| TailorError::UnknownProfile(id.clone()))?;
-        let tp = TailoredProfile::from(p);
+        // Profiles from the tailoring itself take precedence over the benchmark's.
+        let tp = match extra.iter().find(|p| p.id == id) {
+            Some(p) => p.clone(),
+            None => b
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .map(TailoredProfile::from)
+                .ok_or_else(|| TailorError::UnknownProfile(id.clone()))?,
+        };
         next = tp.extends.clone();
         out.push(tp);
     }
@@ -69,7 +77,20 @@ fn chain(b: &Benchmark, profile: &TailoredProfile) -> Result<Vec<TailoredProfile
 /// # Errors
 /// Fails if the profile extends an unknown profile or inheritance has a cycle.
 pub fn resolve(b: &Benchmark, profile: &TailoredProfile) -> Result<Effective, TailorError> {
-    let chain = chain(b, profile)?;
+    resolve_with(b, &[], profile)
+}
+
+/// Like [`resolve`], but `extra` profiles (for example the other profiles of a Tailoring
+/// file) can also be used as bases through `extends`.
+///
+/// # Errors
+/// Fails if a base profile is unknown or inheritance has a cycle.
+pub fn resolve_with(
+    b: &Benchmark,
+    extra: &[TailoredProfile],
+    profile: &TailoredProfile,
+) -> Result<Effective, TailorError> {
+    let chain = chain(b, extra, profile)?;
 
     let mut selection: HashMap<&str, bool> = HashMap::new();
     let mut severity: HashMap<&str, &str> = HashMap::new();

@@ -23,7 +23,7 @@ USAGE:
                                   Parse and validate SCAP content (DataStream, XCCDF, Tailoring,
                                   OVAL, CPE). With --benchmark, also checks a Tailoring file
                                   against that benchmark
-    nextscap list <file> profiles|rules|values [--profile ID]
+    nextscap list <file> profiles|rules|values [--profile ID] [--tailoring FILE]
                                   List benchmark items (rules show the effective state under a profile)
     nextscap tailor <file> --out <tailoring.xml> [--profile ID] [--id ID] [--title T]
                     [--select RULE] [--deselect RULE] [--set VALUE=X] [--severity RULE=LEVEL] [--force]

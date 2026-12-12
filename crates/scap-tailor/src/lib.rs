@@ -12,7 +12,7 @@ mod profile;
 mod session;
 mod write;
 
-pub use effective::{Effective, EffectiveRule, resolve};
+pub use effective::{Effective, EffectiveRule, resolve, resolve_with};
 pub use profile::{RuleRefinement, TailoredProfile, TailoringFile};
 pub use session::{Op, SEVERITIES, Session, TailorError, check_value, is_valid_id, validate};
 pub use write::to_xml;

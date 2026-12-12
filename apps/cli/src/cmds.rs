@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use scap_parser::{Benchmark, ComponentContent, Parsed, ScapDocument, parse_document};
-use scap_tailor::{Op, Session, TailoringFile, resolve, to_xml};
+use scap_tailor::{Op, Session, TailoredProfile, TailoringFile, resolve, resolve_with, to_xml};
 use xml_hardened::Limits;
 
 /// Reads at most `max_bytes + 1` so oversized input is detected without
@@ -89,13 +89,33 @@ pub fn list(args: &[&str]) -> ExitCode {
     let (path, what, rest) = match args {
         [path, what @ ("profiles" | "rules" | "values"), rest @ ..] => (*path, *what, rest),
         _ => {
-            return usage_error("usage: nextscap list <file> profiles|rules|values [--profile ID]");
+            return usage_error(
+                "usage: nextscap list <file> profiles|rules|values [--profile ID] [--tailoring FILE]",
+            );
         }
     };
-    let profile_id = match rest {
-        [] => None,
-        ["--profile", id] => Some(*id),
-        _ => return usage_error("unexpected arguments after list target"),
+    let mut profile_id = None;
+    let mut tailoring_path = None;
+    let mut it = rest.iter().copied();
+    while let Some(flag) = it.next() {
+        match (flag, it.next()) {
+            ("--profile", Some(v)) => profile_id = Some(v),
+            ("--tailoring", Some(v)) => tailoring_path = Some(v),
+            _ => return usage_error("unexpected arguments after list target"),
+        }
+    }
+    if tailoring_path.is_some() && what != "rules" {
+        return usage_error("--tailoring only applies to 'list rules'");
+    }
+    let tailored: Vec<TailoredProfile> = match tailoring_path {
+        None => Vec::new(),
+        Some(tp) => match load(tp).map(|p| p.value) {
+            Ok(ScapDocument::Tailoring(t)) => {
+                t.profiles.iter().map(TailoredProfile::from).collect()
+            }
+            Ok(_) => return fail(&format!("{tp} is not a Tailoring file")),
+            Err(e) => return fail(&e),
+        },
     };
     let parsed = match load(path) {
         Ok(p) => p,
@@ -132,12 +152,23 @@ pub fn list(args: &[&str]) -> ExitCode {
             }
         }
         _ => {
+            // With a tailoring file and no --profile, use its only profile.
+            let profile_id = profile_id.or(match tailored.as_slice() {
+                [only] => Some(only.id.as_str()),
+                _ => None,
+            });
             let effective = match profile_id {
                 Some(id) => {
-                    let Some(p) = b.profiles.iter().find(|p| p.id == id) else {
+                    let profile = tailored.iter().find(|p| p.id == id).cloned().or_else(|| {
+                        b.profiles
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(TailoredProfile::from)
+                    });
+                    let Some(profile) = profile else {
                         return fail(&format!("unknown profile '{id}'"));
                     };
-                    match resolve(b, &p.into()) {
+                    match resolve_with(b, &tailored, &profile) {
                         Ok(e) => Some(e),
                         Err(e) => return fail(&e.to_string()),
                     }
