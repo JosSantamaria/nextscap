@@ -531,6 +531,7 @@ fn hostile_xml_is_rejected_before_parsing_oval() {
 }
 
 /// Two files, each with a different setting; objects select files by name.
+#[cfg(unix)]
 fn set_doc(set_xml: &str, extra_objects: &str) -> Oval {
     doc(&format!(
         r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
@@ -546,6 +547,7 @@ fn set_doc(set_xml: &str, extra_objects: &str) -> Oval {
 }
 
 /// Names of the items an object collects, through the test's own machinery.
+#[cfg(unix)]
 fn collected(oval: &Oval, r: &std::path::Path) -> Vec<String> {
     // For each candidate name, ask the engine whether some collected item has that name.
     let sys = local(r);
@@ -561,6 +563,7 @@ fn collected(oval: &Oval, r: &std::path::Path) -> Vec<String> {
     names
 }
 
+#[cfg(unix)]
 fn oval_state_for(n: &str) -> String {
     format!(
         r#"<states><unix:file_state id="s_n" version="1"><unix:filename>{n}</unix:filename></unix:file_state></states>"#
@@ -568,6 +571,7 @@ fn oval_state_for(n: &str) -> String {
 }
 
 /// Adds a definition `d_n` that is true when some collected item is named like the state.
+#[cfg(unix)]
 fn merge_state(base: &Oval, states_xml: &str, _n: &str) -> Oval {
     let extra = doc(&format!(
         r#"<definitions><definition id="d_n" class="compliance"><criteria><criterion test_ref="t_n"/></criteria></definition></definitions>
