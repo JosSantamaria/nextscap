@@ -104,6 +104,36 @@ pub fn line_col(source: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// Precomputed line starts for fast offset to (line, column) lookups.
+///
+/// `line_col` is O(n) per call; use this when locating many diagnostics in a large file.
+#[derive(Debug, Clone)]
+pub struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    /// Builds the index for `source`.
+    #[must_use]
+    pub fn new(source: &str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
+        Self { starts }
+    }
+
+    /// 1-based (line, column) of `offset` in the same `source` used to build the index.
+    #[must_use]
+    pub fn locate(&self, source: &str, offset: usize) -> (usize, usize) {
+        let mut end = offset.min(source.len());
+        while !source.is_char_boundary(end) {
+            end -= 1;
+        }
+        let line_idx = self.starts.partition_point(|&s| s <= end) - 1;
+        let start = self.starts[line_idx];
+        (line_idx + 1, source[start..end].chars().count() + 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +144,17 @@ mod tests {
         assert_eq!(line_col(s, 0), (1, 1));
         assert_eq!(line_col(s, 4), (2, 2));
         assert_eq!(line_col(s, 100), (3, 3));
+    }
+
+    #[test]
+    fn line_index_matches_line_col() {
+        let s = "ab\ncd é\n\nxyz";
+        let idx = LineIndex::new(s);
+        for off in 0..=s.len() {
+            if s.is_char_boundary(off) {
+                assert_eq!(idx.locate(s, off), line_col(s, off), "offset {off}");
+            }
+        }
     }
 
     #[test]

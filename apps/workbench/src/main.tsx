@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 jossantamaria
+
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+import "./styles.css";
+
+const el = document.getElementById("root");
+if (!el) throw new Error("missing #root");
+createRoot(el).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 jossantamaria
+
+import type { BenchmarkDto, ComponentDto, DocDto, Range } from "./api";
+
+export type NodeKind =
+  | "component"
+  | "benchmark"
+  | "section"
+  | "profile"
+  | "group"
+  | "rule"
+  | "value";
+
+export interface TreeNode {
+  key: string;
+  kind: NodeKind;
+  label: string;
+  /** Text matched by the filter (id + title). */
+  searchText: string;
+  range: Range | null;
+  detail: Record<string, string>;
+  children: TreeNode[];
+}
+
+const label = (id: string, title: string | null): string => (title ? title : id);
+
+function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
+  const rulesByParent = new Map<string | null, TreeNode[]>();
+  for (const r of b.rules) {
+    const n: TreeNode = {
+      key: `${compKey}/rule/${r.id}`,
+      kind: "rule",
+      label: label(r.id, r.title),
+      searchText: `${r.id} ${r.title ?? ""}`.toLowerCase(),
+      range: r.range,
+      detail: {
+        id: r.id,
+        severity: r.severity ?? "unspecified",
+        "selected by default": r.selected ? "yes" : "no",
+        checks: r.checks.length ? r.checks.join("\n") : "none",
+      },
+      children: [],
+    };
+    const list = rulesByParent.get(r.parent) ?? [];
+    list.push(n);
+    rulesByParent.set(r.parent, list);
+  }
+
+  const groupNodes = new Map<string, TreeNode>();
+  for (const g of b.groups) {
+    groupNodes.set(g.id, {
+      key: `${compKey}/group/${g.id}`,
+      kind: "group",
+      label: label(g.id, g.title),
+      searchText: `${g.id} ${g.title ?? ""}`.toLowerCase(),
+      range: g.range,
+      detail: { id: g.id },
+      children: [],
+    });
+  }
+  const topLevel: TreeNode[] = [];
+  for (const g of b.groups) {
+    const node = groupNodes.get(g.id);
+    if (!node) continue;
+    node.children.push(...(rulesByParent.get(g.id) ?? []));
+    const parent = g.parent ? groupNodes.get(g.parent) : undefined;
+    if (parent) parent.children.unshift(node);
+    else topLevel.push(node);
+  }
+  topLevel.push(...(rulesByParent.get(null) ?? []));
+
+  const profiles: TreeNode[] = b.profiles.map((p) => ({
+    key: `${compKey}/profile/${p.id}`,
+    kind: "profile",
+    label: label(p.id, p.title),
+    searchText: `${p.id} ${p.title ?? ""}`.toLowerCase(),
+    range: p.range,
+    detail: {
+      id: p.id,
+      extends: p.extends ?? "none",
+      selections: String(p.selects),
+      "value assignments": String(p.setValues),
+    },
+    children: [],
+  }));
+  const values: TreeNode[] = b.values.map((v) => ({
+    key: `${compKey}/value/${v.id}`,
+    kind: "value",
+    label: label(v.id, v.title),
+    searchText: `${v.id} ${v.title ?? ""}`.toLowerCase(),
+    range: v.range,
+    detail: { id: v.id, type: v.valueType, default: v.default ?? "none" },
+    children: [],
+  }));
+
+  const section = (name: string, kids: TreeNode[]): TreeNode => ({
+    key: `${compKey}/section/${name}`,
+    kind: "section",
+    label: `${name} (${kids.length})`,
+    searchText: "",
+    range: null,
+    detail: {},
+    children: kids,
+  });
+  return [
+    section("Profiles", profiles),
+    section("Rules and groups", topLevel),
+    section("Values", values),
+  ];
+}
+
+function componentNode(c: ComponentDto): TreeNode {
+  const key = `comp/${c.id}`;
+  if (c.benchmark) {
+    return {
+      key,
+      kind: "benchmark",
+      label: label(c.benchmark.id, c.benchmark.title),
+      searchText: `${c.benchmark.id} ${c.benchmark.title ?? ""}`.toLowerCase(),
+      range: c.benchmark.range,
+      detail: {
+        id: c.benchmark.id,
+        version: c.benchmark.version ?? "unspecified",
+        component: c.id,
+      },
+      children: benchmarkChildren(key, c.benchmark),
+    };
+  }
+  return {
+    key,
+    kind: "component",
+    label: `${c.kind.toUpperCase()}: ${c.id}`,
+    searchText: c.id.toLowerCase(),
+    range: null,
+    detail: { id: c.id, summary: c.summary },
+    children: [],
+  };
+}
+
+export function buildTree(doc: DocDto): TreeNode[] {
+  return doc.components.map(componentNode);
+}
+
+/**
+ * Returns the nodes that match `query` (case-insensitive substring of id/title)
+ * together with their ancestors. An empty query returns the tree unchanged.
+ */
+export function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return nodes;
+  const walk = (n: TreeNode): TreeNode | null => {
+    const kids = n.children.map(walk).filter((k): k is TreeNode => k !== null);
+    const selfMatch = n.searchText.includes(q);
+    if (selfMatch || kids.length > 0) {
+      return { ...n, children: selfMatch && kids.length === 0 ? n.children : kids };
+    }
+    return null;
+  };
+  return nodes.map(walk).filter((n): n is TreeNode => n !== null);
+}
+
+/** Keys of every node in the given forest that has children (used to expand all). */
+export function expandableKeys(nodes: TreeNode[]): string[] {
+  const out: string[] = [];
+  const walk = (n: TreeNode) => {
+    if (n.children.length > 0) {
+      out.push(n.key);
+      n.children.forEach(walk);
+    }
+  };
+  nodes.forEach(walk);
+  return out;
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal capability: the webview may only call the app's own commands. No filesystem, shell, network or dialog access from the webview.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
