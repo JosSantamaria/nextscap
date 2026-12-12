@@ -16,4 +16,4 @@ name = "nextscap"
 path = "src/main.rs"
 
 [dependencies]
-xml-hardened = { path = "../../crates/xml-hardened" }
+xml-hardened = { version = "0.0.1", path = "../../crates/xml-hardened" }
