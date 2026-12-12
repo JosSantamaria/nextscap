@@ -20,12 +20,16 @@ export interface TreeNode {
   searchText: string;
   range: Range | null;
   detail: Record<string, string>;
+  /** Benchmark item id for rule/group/value/profile nodes. */
+  refId: string | null;
+  /** Component the node belongs to. */
+  componentId: string;
   children: TreeNode[];
 }
 
 const label = (id: string, title: string | null): string => (title ? title : id);
 
-function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
+function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto): TreeNode[] {
   const rulesByParent = new Map<string | null, TreeNode[]>();
   for (const r of b.rules) {
     const n: TreeNode = {
@@ -40,6 +44,8 @@ function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
         "selected by default": r.selected ? "yes" : "no",
         checks: r.checks.length ? r.checks.join("\n") : "none",
       },
+      refId: r.id,
+      componentId,
       children: [],
     };
     const list = rulesByParent.get(r.parent) ?? [];
@@ -56,6 +62,8 @@ function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
       searchText: `${g.id} ${g.title ?? ""}`.toLowerCase(),
       range: g.range,
       detail: { id: g.id },
+      refId: g.id,
+      componentId,
       children: [],
     });
   }
@@ -82,6 +90,8 @@ function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
       selections: String(p.selects),
       "value assignments": String(p.setValues),
     },
+    refId: p.id,
+    componentId,
     children: [],
   }));
   const values: TreeNode[] = b.values.map((v) => ({
@@ -91,22 +101,26 @@ function benchmarkChildren(compKey: string, b: BenchmarkDto): TreeNode[] {
     searchText: `${v.id} ${v.title ?? ""}`.toLowerCase(),
     range: v.range,
     detail: { id: v.id, type: v.valueType, default: v.default ?? "none" },
+    refId: v.id,
+    componentId,
     children: [],
   }));
 
-  const section = (name: string, kids: TreeNode[]): TreeNode => ({
+  const section = (name: string, count: number, kids: TreeNode[]): TreeNode => ({
     key: `${compKey}/section/${name}`,
     kind: "section",
-    label: `${name} (${kids.length})`,
+    label: `${name} (${count})`,
     searchText: "",
     range: null,
     detail: {},
+    refId: null,
+    componentId,
     children: kids,
   });
   return [
-    section("Profiles", profiles),
-    section("Rules and groups", topLevel),
-    section("Values", values),
+    section("Profiles", profiles.length, profiles),
+    section("Rules and groups", b.rules.length, topLevel),
+    section("Values", values.length, values),
   ];
 }
 
@@ -124,7 +138,9 @@ function componentNode(c: ComponentDto): TreeNode {
         version: c.benchmark.version ?? "unspecified",
         component: c.id,
       },
-      children: benchmarkChildren(key, c.benchmark),
+      refId: c.benchmark.id,
+      componentId: c.id,
+      children: benchmarkChildren(key, c.id, c.benchmark),
     };
   }
   return {
@@ -134,6 +150,8 @@ function componentNode(c: ComponentDto): TreeNode {
     searchText: c.id.toLowerCase(),
     range: null,
     detail: { id: c.id, summary: c.summary },
+    refId: null,
+    componentId: c.id,
     children: [],
   };
 }

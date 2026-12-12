@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use scap_parser::{Benchmark, Diagnostics, Severity, Value};
 
@@ -178,20 +179,20 @@ pub enum Op {
 }
 
 /// An editing session over one benchmark.
-pub struct Session<'b> {
-    benchmark: &'b Benchmark,
+pub struct Session {
+    benchmark: Arc<Benchmark>,
     current: TailoredProfile,
     undo: Vec<TailoredProfile>,
     redo: Vec<TailoredProfile>,
 }
 
-impl<'b> Session<'b> {
+impl Session {
     /// Starts a new profile that extends `base` (or stands alone when `None`).
     ///
     /// # Errors
     /// Fails if `new_id` is not a valid identifier or `base` is not in the benchmark.
     pub fn new_from_base(
-        benchmark: &'b Benchmark,
+        benchmark: Arc<Benchmark>,
         base: Option<&str>,
         new_id: &str,
     ) -> Result<Self, TailorError> {
@@ -222,13 +223,19 @@ impl<'b> Session<'b> {
 
     /// Continues editing an existing profile (for example one read from a Tailoring file).
     #[must_use]
-    pub fn from_existing(benchmark: &'b Benchmark, profile: TailoredProfile) -> Self {
+    pub fn from_existing(benchmark: Arc<Benchmark>, profile: TailoredProfile) -> Self {
         Self {
             benchmark,
             current: profile,
             undo: Vec::new(),
             redo: Vec::new(),
         }
+    }
+
+    /// The profile being edited.
+    #[must_use]
+    pub fn benchmark(&self) -> &Arc<Benchmark> {
+        &self.benchmark
     }
 
     /// The profile being edited.
@@ -254,7 +261,8 @@ impl<'b> Session<'b> {
     /// # Errors
     /// Returns a [`TailorError`] describing why the operation is invalid.
     pub fn apply(&mut self, op: Op) -> Result<(), TailorError> {
-        let kinds = kinds(self.benchmark);
+        let benchmark = Arc::clone(&self.benchmark);
+        let kinds = kinds(&benchmark);
         let mut next = self.current.clone();
         match op {
             Op::SetSelected { idref, selected } => {
@@ -319,11 +327,7 @@ impl<'b> Session<'b> {
         Ok(())
     }
 
-    fn value<'s>(
-        &'s self,
-        idref: &str,
-        kinds: &HashMap<&str, Kind>,
-    ) -> Result<&'b Value, TailorError> {
+    fn value(&self, idref: &str, kinds: &HashMap<&str, Kind>) -> Result<&Value, TailorError> {
         match kinds.get(idref) {
             None => Err(TailorError::UnknownId(idref.to_string())),
             Some(Kind::Value) => self

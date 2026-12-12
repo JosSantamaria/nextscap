@@ -21,9 +21,20 @@ pub struct EffectiveRule {
     pub severity: Option<String>,
 }
 
+/// Final state of one group under a profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveGroup {
+    /// Group id.
+    pub id: String,
+    /// True if the group (and all its ancestors) are on.
+    pub selected: bool,
+}
+
 /// Final state of a benchmark under a profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effective {
+    /// Every group of the benchmark, parents first.
+    pub groups: Vec<EffectiveGroup>,
     /// Every rule of the benchmark, in document order.
     pub rules: Vec<EffectiveRule>,
     /// Final value of every `Value` that has one.
@@ -136,6 +147,15 @@ pub fn resolve_with(
         group_on.insert(g.id.as_str(), own && parent_on);
     }
 
+    let groups = b
+        .groups
+        .iter()
+        .map(|g| EffectiveGroup {
+            id: g.id.clone(),
+            selected: group_on.get(g.id.as_str()).copied().unwrap_or(true),
+        })
+        .collect();
+
     let rules = b
         .rules
         .iter()
@@ -174,5 +194,9 @@ pub fn resolve_with(
             values.insert(v.id.clone(), text);
         }
     }
-    Ok(Effective { rules, values })
+    Ok(Effective {
+        groups,
+        rules,
+        values,
+    })
 }

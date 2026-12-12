@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 jossantamaria
 
-import { useCallback, useMemo, useRef, useState } from "react";
-import { type DiagDto, type DocDto, type Fragment, type Range, getSourceRange, openDocument } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DiagDto,
+  type DocDto,
+  type Fragment,
+  type Op,
+  type Range,
+  type TailorView,
+  getSourceRange,
+  openDocument,
+  startupDocument,
+  tailorApply,
+  tailorClose,
+  tailorOpen,
+  tailorRedo,
+  tailorSave,
+  tailorStart,
+  tailorUndo,
+  tailorView,
+} from "./api";
 import { Diagnostics } from "./Diagnostics";
 import { SourceView } from "./SourceView";
-import { TreeView } from "./TreeView";
+import { TailorBar } from "./TailorBar";
+import { TailorDetails } from "./TailorDetails";
+import { TailorStart } from "./TailorStart";
+import { type Tailoring, TreeView } from "./TreeView";
 import { type TreeNode, buildTree, expandableKeys, filterTree } from "./tree";
 
 function formatSize(bytes: number): string {
@@ -17,6 +38,7 @@ function formatSize(bytes: number): string {
 export function App() {
   const [doc, setDoc] = useState<DocDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -24,6 +46,9 @@ export function App() {
   const [sourceTitle, setSourceTitle] = useState("");
   const [fragment, setFragment] = useState<Fragment | null>(null);
   const [fragmentError, setFragmentError] = useState<string | null>(null);
+  const [tailor, setTailor] = useState<TailorView | null>(null);
+  const [showStart, setShowStart] = useState(false);
+  const [discard, setDiscard] = useState<(() => void) | null>(null);
   const request = useRef(0);
 
   const tree = useMemo(() => (doc ? buildTree(doc) : []), [doc]);
@@ -32,6 +57,10 @@ export function App() {
     () => (query.trim() ? new Set(expandableKeys(filtered)) : expanded),
     [query, filtered, expanded],
   );
+  const benchComp = useMemo(() => doc?.components.find((c) => c.benchmark) ?? null, [doc]);
+
+  const ruleMap = useMemo(() => new Map(tailor?.rules.map((r) => [r.id, r])), [tailor]);
+  const groupMap = useMemo(() => new Map(tailor?.groups.map((g) => [g.id, g])), [tailor]);
 
   const showRange = useCallback(async (range: Range | null, title: string) => {
     const id = ++request.current;
@@ -52,25 +81,49 @@ export function App() {
     }
   }, []);
 
+  /** Runs an action, asking first when there are unsaved tailoring changes. */
+  const guarded = useCallback(
+    (action: () => void) => {
+      if (tailor?.dirty) setDiscard(() => action);
+      else action();
+    },
+    [tailor],
+  );
+
+  const applyDoc = useCallback((d: DocDto) => {
+    setDoc(d);
+    setTailor(null);
+    setShowStart(false);
+    setQuery("");
+    setSelected(null);
+    setFragment(null);
+    setSourceTitle("");
+    const roots = buildTree(d);
+    setExpanded(new Set(roots.flatMap((r) => [r.key, ...r.children.map((c) => c.key)])));
+  }, []);
+
   const onOpen = useCallback(async () => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const d = await openDocument();
-      if (!d) return;
-      setDoc(d);
-      setQuery("");
-      setSelected(null);
-      setFragment(null);
-      setSourceTitle("");
-      const roots = buildTree(d);
-      setExpanded(new Set(roots.flatMap((r) => [r.key, ...r.children.map((c) => c.key)])));
+      if (d) applyDoc(d);
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [applyDoc]);
+
+  // A file given on the command line opens at startup.
+  useEffect(() => {
+    void startupDocument()
+      .then((d) => {
+        if (d) applyDoc(d);
+      })
+      .catch((e) => setError(String(e)));
+  }, [applyDoc]);
 
   const onSelect = useCallback(
     (n: TreeNode) => {
@@ -97,13 +150,119 @@ export function App() {
     [showRange],
   );
 
+  // ── tailoring actions ────────────────────────────────────────────────────
+
+  const run = useCallback(async (fn: () => Promise<TailorView | null>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const v = await fn();
+      if (v) setTailor(v);
+      return v;
+    } catch (e) {
+      setError(String(e));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const applyOp = useCallback((op: Op) => void run(() => tailorApply(op)), [run]);
+
+  const startTailoring = useCallback(
+    (base: string | null, newId: string) => {
+      if (!benchComp) return;
+      void run(() => tailorStart(benchComp.id, base, newId)).then((v) => {
+        if (v) setShowStart(false);
+      });
+    },
+    [benchComp, run],
+  );
+
+  const openExisting = useCallback(() => {
+    if (!benchComp) return;
+    void run(() => tailorOpen(benchComp.id)).then((v) => {
+      if (v) setShowStart(false);
+    });
+  }, [benchComp, run]);
+
+  const save = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const name = await tailorSave();
+      if (name) {
+        setNotice(`Saved ${name}`);
+        const v = await tailorView();
+        if (v) setTailor(v);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const closeTailoring = useCallback(() => {
+    guarded(() => {
+      void tailorClose().then(() => setTailor(null));
+    });
+  }, [guarded]);
+
+  // Keyboard shortcuts while editing: Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl/Cmd+S.
+  useEffect(() => {
+    if (!tailor) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z") {
+        e.preventDefault();
+        if (e.shiftKey) void run(() => tailorRedo());
+        else void run(() => tailorUndo());
+      } else if (k === "s") {
+        e.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tailor, run, save]);
+
+  const tailoring: Tailoring | undefined = useMemo(() => {
+    if (!tailor) return undefined;
+    return {
+      stateOf: (n) => {
+        if (!n.refId) return null;
+        if (n.kind === "rule") {
+          const r = ruleMap.get(n.refId);
+          return r ? { checked: r.selected, overridden: r.overridden } : null;
+        }
+        if (n.kind === "group") {
+          const g = groupMap.get(n.refId);
+          return g ? { checked: g.selected, overridden: g.overridden } : null;
+        }
+        return null;
+      },
+      onCheck: (n, checked) => {
+        if (n.refId) applyOp({ kind: "setSelected", idref: n.refId, selected: checked });
+      },
+    };
+  }, [tailor, ruleMap, groupMap, applyOp]);
+
   return (
     <div className="app">
       <header className="toolbar">
         <strong className="brand">NextSCAP Workbench</strong>
-        <button className="primary" onClick={() => void onOpen()} disabled={busy}>
-          {busy ? "Opening…" : "Open SCAP file…"}
+        <button className="primary" onClick={() => guarded(() => void onOpen())} disabled={busy}>
+          {busy ? "Working…" : "Open SCAP file…"}
         </button>
+        {benchComp?.benchmark && !tailor && (
+          <button onClick={() => setShowStart(true)} disabled={busy}>
+            Customize profile…
+          </button>
+        )}
         {doc && (
           <span className="muted">
             {doc.name} · {doc.kind} · {formatSize(doc.size)}
@@ -119,9 +278,54 @@ export function App() {
         )}
       </header>
 
+      {tailor && (
+        <TailorBar
+          view={tailor}
+          busy={busy}
+          onUndo={() => void run(() => tailorUndo())}
+          onRedo={() => void run(() => tailorRedo())}
+          onSave={() => void save()}
+          onClose={closeTailoring}
+        />
+      )}
+
       {error && (
         <div className="banner" role="alert">
-          <strong>File rejected:</strong> {error}
+          {error}
+          <button className="link" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div className="banner ok" role="status">
+          {notice}
+          <button className="link" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {tailor && tailor.notes.length > 0 && (
+        <div className="banner warn" role="status">
+          {tailor.notes.join(" · ")}
+        </div>
+      )}
+      {discard && (
+        <div className="banner warn" role="alertdialog" aria-label="Unsaved changes">
+          You have unsaved tailoring changes.
+          <button
+            className="link"
+            onClick={() => {
+              const action = discard;
+              setDiscard(null);
+              action();
+            }}
+          >
+            Discard changes
+          </button>
+          <button className="link" onClick={() => setDiscard(null)}>
+            Keep editing
+          </button>
         </div>
       )}
 
@@ -129,9 +333,9 @@ export function App() {
         <main className="empty">
           <h1>Open a SCAP file to begin</h1>
           <p>
-            Supports SCAP source DataStreams, XCCDF benchmarks, OVAL definitions and CPE
-            dictionaries. Files are parsed with strict limits: DTDs, external entities and
-            oversized inputs are rejected.
+            Supports SCAP source DataStreams, XCCDF benchmarks, XCCDF Tailoring files, OVAL
+            definitions and CPE dictionaries. Files are parsed with strict limits: DTDs, external
+            entities and oversized inputs are rejected.
           </p>
           <button className="primary" onClick={() => void onOpen()} disabled={busy}>
             Open SCAP file…
@@ -153,6 +357,7 @@ export function App() {
               ) : (
                 <TreeView
                   nodes={filtered}
+                  tailoring={tailoring}
                   expanded={effectiveExpanded}
                   selectedKey={selected?.key ?? null}
                   onToggle={onToggle}
@@ -163,18 +368,30 @@ export function App() {
           </aside>
 
           <section className="content">
+            {showStart && benchComp?.benchmark && !tailor && (
+              <TailorStart
+                benchmark={benchComp.benchmark}
+                busy={busy}
+                onStart={startTailoring}
+                onOpenExisting={openExisting}
+                onCancel={() => setShowStart(false)}
+              />
+            )}
             <div className="details">
               {selected ? (
-                <dl>
-                  <dt>Item</dt>
-                  <dd>{selected.label}</dd>
-                  {Object.entries(selected.detail).map(([k, v]) => (
-                    <div key={k} className="kv">
-                      <dt>{k}</dt>
-                      <dd>{v}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <>
+                  <dl>
+                    <dt>Item</dt>
+                    <dd>{selected.label}</dd>
+                    {Object.entries(selected.detail).map(([k, v]) => (
+                      <div key={k} className="kv">
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {tailor && <TailorDetails node={selected} view={tailor} onApply={applyOp} />}
+                </>
               ) : (
                 <p className="muted">Select an item in the tree, or a finding below.</p>
               )}

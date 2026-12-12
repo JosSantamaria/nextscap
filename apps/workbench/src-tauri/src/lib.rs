@@ -9,6 +9,7 @@
 //! the UI requests bounded source fragments by offset.
 
 mod dto;
+mod tailoring;
 
 use std::io::Read;
 use std::path::Path;
@@ -23,12 +24,30 @@ use dto::DocDto;
 /// Largest source fragment returned to the UI in one call.
 const MAX_FRAGMENT: usize = 1024 * 1024;
 
-#[derive(Default)]
-struct AppState {
-    loaded: Mutex<Option<Vec<u8>>>,
+/// The loaded document and its benchmarks.
+pub(crate) struct Loaded {
+    pub(crate) name: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) benchmarks: dto::Benchmarks,
 }
 
-fn read_bounded(path: &Path, limits: &Limits) -> Result<Vec<u8>, String> {
+/// Mutable application state.
+#[derive(Default)]
+pub(crate) struct Inner {
+    pub(crate) loaded: Option<Loaded>,
+    pub(crate) tailor: Option<tailoring::Tailor>,
+}
+
+/// File passed on the command line (`nextscap-workbench file.xml`). It comes from the
+/// launching process, never from the webview.
+struct StartupFile(Option<std::path::PathBuf>);
+
+#[derive(Default)]
+pub(crate) struct AppState {
+    pub(crate) inner: Mutex<Inner>,
+}
+
+pub(crate) fn read_bounded(path: &Path, limits: &Limits) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("cannot open file: {e}"))?;
     let cap = u64::try_from(limits.max_bytes)
         .unwrap_or(u64::MAX)
@@ -40,15 +59,22 @@ fn read_bounded(path: &Path, limits: &Limits) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-fn load_file(path: &Path) -> Result<(DocDto, Vec<u8>), String> {
+fn load_file(path: &Path) -> Result<(DocDto, Loaded), String> {
     let limits = Limits::default();
     let bytes = read_bounded(path, &limits)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("document.xml");
-    let doc = dto::build_doc(name, &bytes, &limits)?;
-    Ok((doc, bytes))
+    let (doc, benchmarks) = dto::build(name, &bytes, &limits)?;
+    Ok((
+        doc,
+        Loaded {
+            name: name.to_string(),
+            bytes,
+            benchmarks,
+        },
+    ))
 }
 
 /// A bounded piece of the loaded source.
@@ -92,6 +118,23 @@ fn fragment(bytes: &[u8], start: usize, end: usize) -> Result<Fragment, String> 
     })
 }
 
+async fn load_into_state(
+    state: &State<'_, AppState>,
+    path: std::path::PathBuf,
+) -> Result<DocDto, String> {
+    let (doc, loaded) = tauri::async_runtime::spawn_blocking(move || load_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let mut inner = state
+        .inner
+        .lock()
+        .map_err(|_| "state poisoned".to_string())?;
+    inner.loaded = Some(loaded);
+    // A new document invalidates any tailoring session (it referred to the old benchmark).
+    inner.tailor = None;
+    Ok(doc)
+}
+
 /// Opens the native file dialog, parses the chosen file and keeps it in memory.
 /// Returns `None` if the user cancels.
 #[tauri::command]
@@ -108,14 +151,19 @@ async fn open_document(
         return Ok(None);
     };
     let path = file.into_path().map_err(|e| e.to_string())?;
-    let (doc, bytes) = tauri::async_runtime::spawn_blocking(move || load_file(&path))
-        .await
-        .map_err(|e| e.to_string())??;
-    *state
-        .loaded
-        .lock()
-        .map_err(|_| "state poisoned".to_string())? = Some(bytes);
-    Ok(Some(doc))
+    load_into_state(&state, path).await.map(Some)
+}
+
+/// Loads the file given on the command line, if any.
+#[tauri::command]
+async fn startup_document(
+    state: State<'_, AppState>,
+    startup: State<'_, StartupFile>,
+) -> Result<Option<DocDto>, String> {
+    match startup.0.clone() {
+        Some(path) => load_into_state(&state, path).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Returns a bounded fragment of the currently loaded document.
@@ -126,11 +174,11 @@ fn get_source_range(
     end: usize,
 ) -> Result<Fragment, String> {
     let guard = state
-        .loaded
+        .inner
         .lock()
         .map_err(|_| "state poisoned".to_string())?;
-    let bytes = guard.as_deref().ok_or("no document loaded")?;
-    fragment(bytes, start, end)
+    let loaded = guard.loaded.as_ref().ok_or("no document loaded")?;
+    fragment(&loaded.bytes, start, end)
 }
 
 /// Starts the application.
@@ -138,7 +186,25 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![open_document, get_source_range])
+        .manage(StartupFile(
+            std::env::args_os()
+                .skip(1)
+                .map(std::path::PathBuf::from)
+                .find(|p| p.is_file()),
+        ))
+        .invoke_handler(tauri::generate_handler![
+            open_document,
+            startup_document,
+            get_source_range,
+            tailoring::tailor_start,
+            tailoring::tailor_view,
+            tailoring::tailor_apply,
+            tailoring::tailor_undo,
+            tailoring::tailor_redo,
+            tailoring::tailor_close,
+            tailoring::tailor_save,
+            tailoring::tailor_open
+        ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
         eprintln!("fatal: {e}");
@@ -187,9 +253,10 @@ mod tests {
     fn load_file_reads_sample_and_hides_path() {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/samples/mini-datastream.xml");
-        let (doc, bytes) = load_file(&p).unwrap();
+        let (doc, loaded) = load_file(&p).unwrap();
         assert_eq!(doc.name, "mini-datastream.xml");
-        assert_eq!(doc.size, bytes.len());
+        assert_eq!(doc.size, loaded.bytes.len());
+        assert_eq!(loaded.benchmarks.len(), 1);
         assert_eq!(doc.counts.error, 0);
     }
 

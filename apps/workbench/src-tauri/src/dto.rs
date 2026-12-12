@@ -7,6 +7,8 @@
 //! numbers and hands them back to Rust to fetch source fragments.
 
 use scap_parser::{Benchmark, ComponentContent, Diagnostics, LineIndex, ScapDocument, Severity};
+use std::sync::Arc;
+
 use serde::Serialize;
 
 /// Byte range `[start, end)`.
@@ -300,11 +302,27 @@ fn diag_dtos(source: &str, d: &Diagnostics) -> Vec<DiagDto> {
 ///
 /// # Errors
 /// Returns a user-presentable message if the content is rejected.
+#[cfg(test)]
 pub fn build_doc(
     name: &str,
     bytes: &[u8],
     limits: &xml_hardened::Limits,
 ) -> Result<DocDto, String> {
+    build(name, bytes, limits).map(|(doc, _)| doc)
+}
+
+/// Benchmarks found in a document, keyed by component id.
+pub type Benchmarks = Vec<(String, Arc<Benchmark>)>;
+
+/// Like [`build_doc`], but also returns the parsed benchmarks (needed for tailoring).
+///
+/// # Errors
+/// Returns a user-presentable message if the content is rejected.
+pub fn build(
+    name: &str,
+    bytes: &[u8],
+    limits: &xml_hardened::Limits,
+) -> Result<(DocDto, Benchmarks), String> {
     let parsed = scap_parser::parse_document(bytes, limits).map_err(|e| e.to_string())?;
     // `parse_document` succeeded, so the bytes are valid UTF-8.
     let source = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
@@ -345,8 +363,20 @@ pub fn build_doc(
             vec![component_dto("cpe", &ComponentContent::Cpe(c.clone()))],
         ),
     };
+    let benchmarks: Benchmarks = match &parsed.value {
+        ScapDocument::DataStream(c) => c
+            .components
+            .iter()
+            .filter_map(|x| match &x.content {
+                ComponentContent::Xccdf(b) => Some((x.id.clone(), Arc::new(b.as_ref().clone()))),
+                _ => None,
+            })
+            .collect(),
+        ScapDocument::Xccdf(b) => vec![(b.id.clone(), Arc::new(b.as_ref().clone()))],
+        _ => Vec::new(),
+    };
     let d = &parsed.diagnostics;
-    Ok(DocDto {
+    let doc = DocDto {
         name: name.to_string(),
         size: bytes.len(),
         kind,
@@ -358,7 +388,8 @@ pub fn build_doc(
             warning: d.count(Severity::Warning),
             info: d.count(Severity::Info),
         },
-    })
+    };
+    Ok((doc, benchmarks))
 }
 
 #[cfg(test)]

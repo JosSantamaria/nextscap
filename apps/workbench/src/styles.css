@@ -63,3 +63,24 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .sev { font-weight: 600; text-transform: uppercase; font-size: 11px; }
 .sev.error { color: var(--error); } .sev.warning { color: var(--warning); } .sev.info { color: var(--info); }
 .counts { display: flex; gap: 10px; }
+
+/* ── tailoring ─────────────────────────────────────────────────────────── */
+.tailor-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-bottom: 1px solid var(--border); }
+.tailor-bar button:not(.primary), .toolbar button:not(.primary), .tailor-controls button, .tailor-start button:not(.primary) { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+.tailor-bar button:disabled { opacity: .5; cursor: default; }
+.tailor-bar .count { color: var(--muted); }
+.dirty { color: var(--warning); }
+.banner.ok { background: color-mix(in srgb, #2e7d32 15%, transparent); color: #2e7d32; }
+.banner.warn { background: color-mix(in srgb, var(--warning) 15%, transparent); color: var(--warning); }
+.banner { display: flex; gap: 12px; align-items: center; }
+.link { background: none; border: 0; text-decoration: underline; padding: 0 4px; color: inherit; }
+.pick { margin: 0 4px 0 0; flex: none; }
+.label.overridden { font-weight: 600; }
+.tailor-start { padding: 12px; border-bottom: 1px solid var(--border); display: grid; gap: 8px; max-width: 640px; }
+.tailor-start h2 { margin: 0; font-size: 14px; }
+.tailor-start label { display: grid; gap: 2px; }
+.tailor-start input, .tailor-start select, .tailor-controls input:not([type="checkbox"]), .tailor-controls select { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+.tailor-start .actions { display: flex; gap: 8px; }
+.error { color: var(--error); margin: 0; }
+.tailor-controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.tailor-controls input:not([type="checkbox"]) { min-width: 220px; }

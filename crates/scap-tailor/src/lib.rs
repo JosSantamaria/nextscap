@@ -10,11 +10,13 @@
 mod effective;
 mod profile;
 mod session;
+mod time;
 mod write;
 
-pub use effective::{Effective, EffectiveRule, resolve, resolve_with};
+pub use effective::{Effective, EffectiveGroup, EffectiveRule, resolve, resolve_with};
 pub use profile::{RuleRefinement, TailoredProfile, TailoringFile};
 pub use session::{Op, SEVERITIES, Session, TailorError, check_value, is_valid_id, validate};
+pub use time::utc_now_iso;
 pub use write::to_xml;
 
 #[cfg(test)]

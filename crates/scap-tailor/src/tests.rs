@@ -6,6 +6,8 @@
 use scap_parser::{Benchmark, ComponentContent, ScapDocument, Severity, parse_document};
 use xml_hardened::Limits;
 
+use std::sync::Arc;
+
 use super::*;
 
 const BENCH: &str = r#"<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="b">
@@ -151,7 +153,12 @@ fn unknown_base_and_cycles_are_errors() {
 #[test]
 fn session_rejects_invalid_operations_without_changing_state() {
     let b = bench();
-    let mut s = Session::new_from_base(&b, Some("p_base"), "xccdf_test_profile_custom").unwrap();
+    let mut s = Session::new_from_base(
+        Arc::new(b.clone()),
+        Some("p_base"),
+        "xccdf_test_profile_custom",
+    )
+    .unwrap();
     assert_eq!(s.profile().extends.as_deref(), Some("p_base"));
     assert_eq!(s.profile().title.as_deref(), Some("Base (customized)"));
     let before = s.profile().clone();
@@ -205,7 +212,7 @@ fn session_rejects_invalid_operations_without_changing_state() {
 #[test]
 fn session_applies_edits_with_undo_and_redo() {
     let b = bench();
-    let mut s = Session::new_from_base(&b, Some("p_base"), "custom").unwrap();
+    let mut s = Session::new_from_base(Arc::new(b.clone()), Some("p_base"), "custom").unwrap();
     s.apply(Op::SetSelected {
         idref: "r3".into(),
         selected: true,
@@ -253,7 +260,7 @@ fn session_applies_edits_with_undo_and_redo() {
     assert_eq!(s.redo(), Err(TailorError::NothingToRedo));
 
     // removing the only attribute of a refinement drops the refinement
-    let mut s2 = Session::new_from_base(&b, None, "c2").unwrap();
+    let mut s2 = Session::new_from_base(Arc::new(b.clone()), None, "c2").unwrap();
     s2.apply(Op::SetSeverity {
         idref: "r1".into(),
         severity: Some("low".into()),
@@ -266,7 +273,9 @@ fn session_applies_edits_with_undo_and_redo() {
     .unwrap();
     assert!(s2.profile().refine_rules.is_empty());
     assert_eq!(
-        Session::new_from_base(&b, None, "c3").unwrap().undo(),
+        Session::new_from_base(Arc::new(b.clone()), None, "c3")
+            .unwrap()
+            .undo(),
         Err(TailorError::NothingToUndo)
     );
 }
@@ -274,7 +283,7 @@ fn session_applies_edits_with_undo_and_redo() {
 #[test]
 fn undo_restores_exact_previous_state() {
     let b = bench();
-    let mut s = Session::new_from_base(&b, Some("p_base"), "custom").unwrap();
+    let mut s = Session::new_from_base(Arc::new(b.clone()), Some("p_base"), "custom").unwrap();
     let start = s.profile().clone();
     s.apply(Op::SetSelected {
         idref: "r3".into(),
@@ -330,7 +339,12 @@ fn file(p: TailoredProfile) -> TailoringFile {
 #[test]
 fn written_xml_round_trips_through_the_parser() {
     let b = bench();
-    let mut s = Session::new_from_base(&b, Some("p_base"), "xccdf_test_profile_custom").unwrap();
+    let mut s = Session::new_from_base(
+        Arc::new(b.clone()),
+        Some("p_base"),
+        "xccdf_test_profile_custom",
+    )
+    .unwrap();
     s.apply(Op::SetSelected {
         idref: "r3".into(),
         selected: true,
@@ -406,7 +420,12 @@ fn tailors_the_sample_datastream() {
         .unwrap()
         .id
         .clone();
-    let mut s = Session::new_from_base(&b, Some(&strict), "xccdf_example_profile_mine").unwrap();
+    let mut s = Session::new_from_base(
+        Arc::new(b.clone()),
+        Some(&strict),
+        "xccdf_example_profile_mine",
+    )
+    .unwrap();
     s.apply(Op::SetValue {
         idref: "xccdf_example_value_timeout".into(),
         value: "300".into(),

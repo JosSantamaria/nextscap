@@ -95,7 +95,89 @@ export function openDocument(): Promise<DocDto | null> {
   return invoke<DocDto | null>("open_document");
 }
 
+/** The document passed on the command line, if any (null otherwise). */
+export function startupDocument(): Promise<DocDto | null> {
+  return invoke<DocDto | null>("startup_document");
+}
+
 /** Fetches a bounded fragment of the loaded document. */
 export function getSourceRange(range: Range): Promise<Fragment> {
   return invoke<Fragment>("get_source_range", { start: range[0], end: range[1] });
 }
+
+// ── tailoring ──────────────────────────────────────────────────────────────
+
+export interface RuleState {
+  id: string;
+  selected: boolean;
+  overridden: boolean;
+  severity: string | null;
+  severityOverridden: boolean;
+}
+
+export interface GroupState {
+  id: string;
+  selected: boolean;
+  overridden: boolean;
+}
+
+export interface ValueState {
+  id: string;
+  value: string | null;
+  overridden: boolean;
+}
+
+export interface TailorView {
+  profileId: string;
+  extends: string | null;
+  title: string | null;
+  description: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  dirty: boolean;
+  selectedCount: number;
+  totalRules: number;
+  overrides: number;
+  notes: string[];
+  rules: RuleState[];
+  groups: GroupState[];
+  values: ValueState[];
+}
+
+export type Op =
+  | { kind: "setSelected"; idref: string; selected: boolean }
+  | { kind: "clearSelection"; idref: string }
+  | { kind: "setValue"; idref: string; value: string }
+  | { kind: "clearValue"; idref: string }
+  | { kind: "setSeverity"; idref: string; severity: string | null }
+  | { kind: "setTitle"; title: string | null }
+  | { kind: "setDescription"; description: string | null };
+
+export const SEVERITIES = ["unknown", "info", "low", "medium", "high"] as const;
+
+export function tailorStart(
+  componentId: string,
+  baseProfile: string | null,
+  newId: string,
+): Promise<TailorView> {
+  return invoke<TailorView>("tailor_start", { componentId, baseProfile, newId });
+}
+
+export function tailorApply(op: Op): Promise<TailorView> {
+  return invoke<TailorView>("tailor_apply", { op });
+}
+
+export const tailorUndo = (): Promise<TailorView> => invoke<TailorView>("tailor_undo");
+export const tailorRedo = (): Promise<TailorView> => invoke<TailorView>("tailor_redo");
+export const tailorClose = (): Promise<void> => invoke<void>("tailor_close");
+
+/** Native save dialog. Resolves to the saved file name, or null if cancelled. */
+export const tailorSave = (): Promise<string | null> => invoke<string | null>("tailor_save");
+
+/** Native open dialog for an existing Tailoring file. Null if cancelled. */
+export function tailorOpen(componentId: string): Promise<TailorView | null> {
+  return invoke<TailorView | null>("tailor_open", { componentId });
+}
+
+/** Current tailoring state, or null when there is no active session. */
+export const tailorView = (): Promise<TailorView | null> => invoke<TailorView | null>("tailor_view");

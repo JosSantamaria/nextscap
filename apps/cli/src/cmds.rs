@@ -8,7 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 
 use scap_parser::{Benchmark, ComponentContent, Parsed, ScapDocument, parse_document};
 use scap_tailor::{Op, Session, TailoredProfile, TailoringFile, resolve, resolve_with, to_xml};
@@ -48,29 +48,6 @@ pub fn benchmark_of(doc: &ScapDocument) -> Result<&Benchmark, String> {
             .ok_or_else(|| "the data stream contains no XCCDF benchmark".to_string()),
         _ => Err("the file does not contain an XCCDF benchmark".to_string()),
     }
-}
-
-fn utc_now_iso() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    // Civil-from-days (Howard Hinnant's algorithm), days since 1970-01-01.
-    let z = i64::try_from(days).unwrap_or(0) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
 }
 
 fn fail(msg: &str) -> ExitCode {
@@ -282,7 +259,7 @@ pub fn tailor(args: &[&str]) -> ExitCode {
         Ok(b) => b,
         Err(e) => return fail(&e),
     };
-    let mut session = match Session::new_from_base(b, t.profile, &new_id) {
+    let mut session = match Session::new_from_base(Arc::new(b.clone()), t.profile, &new_id) {
         Ok(s) => s,
         Err(e) => return fail(&e.to_string()),
     };
@@ -311,7 +288,7 @@ pub fn tailor(args: &[&str]) -> ExitCode {
             .and_then(|n| n.to_str())
             .map(str::to_string),
         version: "1".to_string(),
-        version_time: utc_now_iso(),
+        version_time: scap_tailor::utc_now_iso(),
         profile: session.profile().clone(),
     };
     let xml = to_xml(&file);
@@ -345,14 +322,6 @@ pub fn tailor(args: &[&str]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn iso_time_has_expected_shape() {
-        let s = utc_now_iso();
-        assert_eq!(s.len(), 19);
-        assert_eq!(&s[4..5], "-");
-        assert_eq!(&s[10..11], "T");
-    }
 
     #[test]
     fn parses_tailor_flags() {

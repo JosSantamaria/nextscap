@@ -1898,7 +1898,9 @@ name = "nextscap-workbench"
 version = "0.0.1"
 dependencies = [
  "scap-parser",
+ "scap-tailor",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2574,6 +2576,13 @@ name = "scap-parser"
 version = "0.0.1"
 dependencies = [
  "xml-hardened",
+]
+
+[[package]]
+name = "scap-tailor"
+version = "0.0.1"
+dependencies = [
+ "scap-parser",
 ]
 
 [[package]]

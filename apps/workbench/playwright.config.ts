@@ -14,6 +14,8 @@ export default defineConfig({
     timeout: 120_000,
   },
   use: {
+    // PW_SCREENSHOT=1 keeps an end-of-test screenshot for visual review.
+    screenshot: process.env.PW_SCREENSHOT ? "on" : "off",
     baseURL: "http://localhost:4173",
     launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE }
