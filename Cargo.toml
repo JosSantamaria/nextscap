@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/compliance-model"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["jossantamaria"]
+repository = "https://github.com/JosSantamaria/nextscap"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "deny"
