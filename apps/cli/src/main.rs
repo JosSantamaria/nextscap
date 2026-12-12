@@ -7,6 +7,9 @@ use std::fs::File;
 use std::io::Read;
 use std::process::ExitCode;
 
+use scap_parser::{
+    ComponentContent, Diagnostics, ScapDocument, Severity, line_col, parse_document,
+};
 use xml_hardened::{Limits, inspect};
 
 const USAGE: &str = "\
@@ -14,6 +17,7 @@ nextscap - next-generation SCAP toolkit (pre-alpha)
 
 USAGE:
     nextscap inspect <file.xml>   Safely parse an XML/SCAP file and print its structure
+    nextscap validate <file.xml>  Parse and validate SCAP content (DataStream, XCCDF, OVAL, CPE)
     nextscap --version            Print version
     nextscap --help               Print this help
 
@@ -37,10 +41,133 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["inspect", path] => run_inspect(path),
+        ["validate", path] => run_validate(path),
         _ => {
             eprint!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// Reads at most `max_bytes + 1` so oversized input is detected without
+/// loading an unbounded file into memory.
+fn read_bounded(path: &str, limits: &Limits) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|e| format!("cannot open {path}: {e}"))?;
+    let cap = u64::try_from(limits.max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut data = Vec::new();
+    file.take(cap)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
+    Ok(data)
+}
+
+fn print_diagnostics(source: &str, d: &Diagnostics) {
+    for item in d.items() {
+        let tag = match item.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        };
+        match &item.range {
+            Some(r) => {
+                let (line, col) = line_col(source, r.start);
+                println!("{tag}[{}] {line}:{col}: {}", item.code, item.message);
+            }
+            None => println!("{tag}[{}]: {}", item.code, item.message),
+        }
+    }
+    if d.truncated() {
+        println!("warning: diagnostics truncated");
+    }
+}
+
+fn run_validate(path: &str) -> ExitCode {
+    let limits = Limits::default();
+    let data = match read_bounded(path, &limits) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let parsed = match parse_document(&data, &limits) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("rejected: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    println!("file: {path}");
+    match &parsed.value {
+        ScapDocument::DataStream(c) => {
+            println!("type: SCAP DataStream collection");
+            println!("data streams: {}", c.data_streams.len());
+            for ds in &c.data_streams {
+                println!(
+                    "  - {} (scap {})",
+                    ds.id,
+                    ds.scap_version.as_deref().unwrap_or("?")
+                );
+            }
+            for comp in &c.components {
+                match &comp.content {
+                    ComponentContent::Xccdf(b) => println!(
+                        "component {}: XCCDF benchmark, {} profiles, {} groups, {} rules, {} values",
+                        comp.id,
+                        b.profiles.len(),
+                        b.groups.len(),
+                        b.rules.len(),
+                        b.values.len()
+                    ),
+                    ComponentContent::Oval(o) => println!(
+                        "component {}: OVAL {}, {} definitions, {} tests, {} objects, {} states, {} variables",
+                        comp.id,
+                        o.schema_version.as_deref().unwrap_or("?"),
+                        o.definitions,
+                        o.tests,
+                        o.objects,
+                        o.states,
+                        o.variables
+                    ),
+                    ComponentContent::Cpe(cpe) => {
+                        println!("component {}: CPE dictionary, {} items", comp.id, cpe.items);
+                    }
+                    ComponentContent::Other { root } => {
+                        println!("component {}: {root} (not interpreted)", comp.id);
+                    }
+                }
+            }
+        }
+        ScapDocument::Xccdf(b) => println!(
+            "type: XCCDF benchmark '{}', {} profiles, {} groups, {} rules, {} values",
+            b.id,
+            b.profiles.len(),
+            b.groups.len(),
+            b.rules.len(),
+            b.values.len()
+        ),
+        ScapDocument::Oval(o) => println!(
+            "type: OVAL definitions, {} definitions, {} tests",
+            o.definitions, o.tests
+        ),
+        ScapDocument::Cpe(c) => println!("type: CPE dictionary, {} items", c.items),
+    }
+    // Offsets are byte offsets into the exact bytes that were parsed (valid UTF-8).
+    let source = String::from_utf8_lossy(&data);
+    print_diagnostics(&source, &parsed.diagnostics);
+    let d = &parsed.diagnostics;
+    println!(
+        "result: {} error(s), {} warning(s), {} info",
+        d.count(Severity::Error),
+        d.count(Severity::Warning),
+        d.count(Severity::Info)
+    );
+    if d.has_errors() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
