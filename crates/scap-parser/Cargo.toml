@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 xml-hardened = { version = "0.0.1", path = "../xml-hardened" }
+oval-engine = { version = "0.0.1", path = "../oval-engine" }

@@ -2251,6 +2251,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "oval-engine"
+version = "0.0.1"
+dependencies = [
+ "regex",
+ "xml-hardened",
+]
+
+[[package]]
 name = "pango"
 version = "0.22.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2711,6 +2719,7 @@ dependencies = [
 name = "scap-parser"
 version = "0.0.1"
 dependencies = [
+ "oval-engine",
  "xml-hardened",
 ]
 

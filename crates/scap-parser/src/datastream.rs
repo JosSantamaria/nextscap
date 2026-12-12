@@ -25,7 +25,10 @@ fn in_ns(node: Node<'_, '_>, ns: &str) -> bool {
 }
 
 fn summarize_oval(root: Node<'_, '_>) -> OvalSummary {
-    let mut s = OvalSummary::default();
+    let mut s = OvalSummary {
+        model: std::sync::Arc::new(oval_engine::parse_oval(root)),
+        ..OvalSummary::default()
+    };
     for section in elements(root).filter(|c| in_ns(*c, NS_OVAL_DEF)) {
         let count = elements(section).count();
         match name(section) {

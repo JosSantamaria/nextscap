@@ -93,6 +93,8 @@ pub struct CheckRef {
     pub name: Option<String>,
     /// True when the check embeds its content inline.
     pub inline: bool,
+    /// `check-export` entries: (XCCDF value id, exported variable name).
+    pub exports: Vec<(String, String)>,
 }
 
 /// XCCDF Rule.
@@ -183,9 +185,11 @@ pub enum ComponentContent {
     },
 }
 
-/// Counts of OVAL elements.
+/// Counts of OVAL elements, plus the parsed model for evaluation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OvalSummary {
+    /// The parsed definitions, tests, objects, states and variables.
+    pub model: std::sync::Arc<oval_engine::Oval>,
     /// `schema_version` from the generator.
     pub schema_version: Option<String>,
     /// Definition count.

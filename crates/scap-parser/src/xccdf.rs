@@ -244,6 +244,10 @@ fn parse_rule(node: Node<'_, '_>, parent: Option<&str>, b: &mut Benchmark, cx: &
     let mut checks = Vec::new();
     for c in elements(node).filter(|c| is_xccdf(*c) && name(*c) == "check") {
         let system = attr(c, "system");
+        let exports: Vec<(String, String)> = elements(c)
+            .filter(|r| is_xccdf(*r) && name(*r) == "check-export")
+            .filter_map(|r| Some((attr(r, "value-id")?, attr(r, "export-name")?)))
+            .collect();
         let mut pushed = false;
         for r in elements(c).filter(|r| is_xccdf(*r) && name(*r) == "check-content-ref") {
             checks.push(CheckRef {
@@ -251,6 +255,7 @@ fn parse_rule(node: Node<'_, '_>, parent: Option<&str>, b: &mut Benchmark, cx: &
                 href: attr(r, "href"),
                 name: attr(r, "name"),
                 inline: false,
+                exports: exports.clone(),
             });
             pushed = true;
         }
@@ -260,6 +265,7 @@ fn parse_rule(node: Node<'_, '_>, parent: Option<&str>, b: &mut Benchmark, cx: &
                 href: None,
                 name: None,
                 inline: true,
+                exports: exports.clone(),
             });
             pushed = true;
         }
@@ -269,6 +275,7 @@ fn parse_rule(node: Node<'_, '_>, parent: Option<&str>, b: &mut Benchmark, cx: &
                 href: None,
                 name: None,
                 inline: false,
+                exports,
             });
         }
     }
