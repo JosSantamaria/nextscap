@@ -17,6 +17,8 @@
 
 use std::fmt;
 
+pub use roxmltree;
+
 /// Hard limits applied while reading untrusted XML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -98,13 +100,22 @@ pub struct Inspection {
     pub max_depth: usize,
 }
 
-/// Parses `input` under `limits` and returns a structural summary.
+/// A parsed document that satisfies every limit, plus its structural summary.
+pub struct Parsed<'a> {
+    /// The parsed document (borrows the input text).
+    pub doc: roxmltree::Document<'a>,
+    /// Structural statistics computed while enforcing limits.
+    pub stats: Inspection,
+}
+
+/// Parses `input` under `limits`. Every consumer of untrusted XML should go
+/// through this function so limits are enforced in one place.
 ///
 /// # Errors
 /// Returns an [`XmlError`] if any limit is exceeded or the input is not
 /// acceptable XML. Rejection is the safe default; this function never panics
 /// on hostile input.
-pub fn inspect(input: &[u8], limits: &Limits) -> Result<Inspection, XmlError> {
+pub fn parse<'a>(input: &'a [u8], limits: &Limits) -> Result<Parsed<'a>, XmlError> {
     if input.len() > limits.max_bytes {
         return Err(XmlError::TooLarge {
             limit: limits.max_bytes,
@@ -167,14 +178,23 @@ pub fn inspect(input: &[u8], limits: &Limits) -> Result<Inspection, XmlError> {
         };
     }
 
-    Ok(Inspection {
+    let stats = Inspection {
         root_name: root.tag_name().name().to_string(),
         root_namespace: root.tag_name().namespace().map(str::to_string),
         elements,
         attributes,
         nodes,
         max_depth,
-    })
+    };
+    Ok(Parsed { doc, stats })
+}
+
+/// Parses `input` under `limits` and returns only the structural summary.
+///
+/// # Errors
+/// See [`parse`].
+pub fn inspect(input: &[u8], limits: &Limits) -> Result<Inspection, XmlError> {
+    parse(input, limits).map(|p| p.stats)
 }
 
 #[cfg(test)]

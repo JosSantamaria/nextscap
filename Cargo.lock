@@ -16,6 +16,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "nextscap-cli"
 version = "0.0.1"
 dependencies = [
+ "scap-parser",
  "xml-hardened",
 ]
 
@@ -26,6 +27,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "scap-parser"
+version = "0.0.1"
+dependencies = [
+ "xml-hardened",
 ]
 
 [[package]]

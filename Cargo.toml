@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/compliance-model", "crates/xml-hardened", "apps/cli"]
+members = ["crates/compliance-model", "crates/xml-hardened", "crates/scap-parser", "apps/cli"]
 exclude = ["fuzz"]
 
 [workspace.package]

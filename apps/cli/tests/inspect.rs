@@ -63,3 +63,29 @@ fn version_flag() {
             .starts_with("nextscap ")
     );
 }
+
+#[test]
+fn validate_sample_ok_and_broken_reports_error_with_position() {
+    let sample = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/samples/mini-datastream.xml"
+    );
+    let out = bin().args(["validate", sample]).output().unwrap();
+    assert!(out.status.success());
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("0 error(s)")
+    );
+
+    let broken = std::fs::read_to_string(sample)
+        .unwrap()
+        .replace("#mini_comp_oval", "#nowhere");
+    let p = temp_file("broken-ds.xml", broken.as_bytes());
+    let out = bin().arg("validate").arg(&p).output().unwrap();
+    std::fs::remove_file(&p).ok();
+    assert_eq!(out.status.code(), Some(1));
+    let s = String::from_utf8(out.stdout).unwrap();
+    assert!(s.contains("error[DS-DANGLING-COMPONENT-REF]"));
+    assert!(s.contains("1 error(s)"));
+}
