@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/compliance-model"]
+members = ["crates/compliance-model", "crates/xml-hardened", "apps/cli"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.1"

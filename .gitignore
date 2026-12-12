@@ -9,3 +9,7 @@
 node_modules/
 dist/
 coverage/
+
+# Initial planning/blueprint notes (kept local, not published)
+NextSCAP-Platforn*
+NextSCAP-Platform*
