@@ -6,6 +6,8 @@ import type { BenchmarkDto } from "./api";
 
 interface Props {
   benchmark: BenchmarkDto;
+  /** Profile preselected as the base. */
+  initialBase?: string | undefined;
   busy: boolean;
   onStart: (base: string | null, newId: string) => void;
   onOpenExisting: () => void;
@@ -15,8 +17,9 @@ interface Props {
 const VALID_ID = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
 /** Choose the base profile and id of a new customized profile (or open an existing file). */
-export function TailorStart({ benchmark, busy, onStart, onOpenExisting, onCancel }: Props) {
-  const first = benchmark.profiles[0]?.id ?? "";
+export function TailorStart({ benchmark, initialBase, busy, onStart, onOpenExisting, onCancel }: Props) {
+  const first =
+    benchmark.profiles.find((p) => p.id === initialBase)?.id ?? benchmark.profiles[0]?.id ?? "";
   const [base, setBase] = useState<string>(first);
   const [id, setId] = useState<string>(first ? `${first}_customized` : "xccdf_custom_profile");
   const validId = VALID_ID.test(id);
@@ -35,7 +38,7 @@ export function TailorStart({ benchmark, busy, onStart, onOpenExisting, onCancel
         >
           {benchmark.profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.title ?? p.id}
+              {p.title ?? p.id}{p.selectedRules === null ? "" : ` (${p.selectedRules})`}
             </option>
           ))}
           <option value="">(none, start empty)</option>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 jossantamaria
 
-import type { BenchmarkDto, ComponentDto, DocDto, Range } from "./api";
+import type { BenchmarkDto, ComponentDto, DocDto, Range, TailoringDto } from "./api";
 
 export type NodeKind =
   | "component"
@@ -24,12 +24,19 @@ export interface TreeNode {
   refId: string | null;
   /** Component the node belongs to. */
   componentId: string;
+  /** Where a profile comes from. */
+  origin: "benchmark" | "tailoring" | null;
   children: TreeNode[];
 }
 
 const label = (id: string, title: string | null): string => (title ? title : id);
 
-function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto): TreeNode[] {
+function benchmarkChildren(
+  compKey: string,
+  componentId: string,
+  b: BenchmarkDto,
+  tailoring: TailoringDto | null,
+): TreeNode[] {
   const rulesByParent = new Map<string | null, TreeNode[]>();
   for (const r of b.rules) {
     const n: TreeNode = {
@@ -46,6 +53,7 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
       },
       refId: r.id,
       componentId,
+      origin: null,
       children: [],
     };
     const list = rulesByParent.get(r.parent) ?? [];
@@ -64,6 +72,7 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
       detail: { id: g.id },
       refId: g.id,
       componentId,
+      origin: null,
       children: [],
     });
   }
@@ -78,22 +87,51 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
   }
   topLevel.push(...(rulesByParent.get(null) ?? []));
 
-  const profiles: TreeNode[] = b.profiles.map((p) => ({
-    key: `${compKey}/profile/${p.id}`,
-    kind: "profile",
-    label: label(p.id, p.title),
-    searchText: `${p.id} ${p.title ?? ""}`.toLowerCase(),
-    range: p.range,
-    detail: {
-      id: p.id,
-      extends: p.extends ?? "none",
-      selections: String(p.selects),
-      "value assignments": String(p.setValues),
-    },
-    refId: p.id,
-    componentId,
-    children: [],
-  }));
+  const count = (n: number | null) => (n === null ? "" : ` (${n})`);
+  const profiles: TreeNode[] = [
+    ...b.profiles.map(
+      (p): TreeNode => ({
+        key: `${compKey}/profile/${p.id}`,
+        kind: "profile",
+        label: `${label(p.id, p.title)}${count(p.selectedRules)}`,
+        searchText: `${p.id} ${p.title ?? ""}`.toLowerCase(),
+        range: p.range,
+        detail: {
+          id: p.id,
+          extends: p.extends ?? "none",
+          "rules selected": p.selectedRules === null ? "unknown" : String(p.selectedRules),
+          selections: String(p.selects),
+          "value assignments": String(p.setValues),
+        },
+        refId: p.id,
+        componentId,
+        origin: "benchmark",
+        children: [],
+      }),
+    ),
+    ...(tailoring?.profiles ?? []).map(
+      (p): TreeNode => ({
+        key: `${compKey}/tailoring/${p.id}`,
+        kind: "profile",
+        label: `${label(p.id, p.title)}${count(p.selectedRules)} · tailoring`,
+        searchText: `${p.id} ${p.title ?? ""} tailoring`.toLowerCase(),
+        range: null,
+        detail: {
+          id: p.id,
+          source: `tailoring file ${tailoring?.fileName ?? ""}`,
+          extends: p.extends ?? "none",
+          "rules selected": p.selectedRules === null ? "unknown" : String(p.selectedRules),
+          selections: String(p.selects),
+          "value assignments": String(p.setValues),
+          status: p.valid ? "matches the benchmark" : "references ids missing from the benchmark",
+        },
+        refId: p.id,
+        componentId,
+        origin: "tailoring",
+        children: [],
+      }),
+    ),
+  ];
   const values: TreeNode[] = b.values.map((v) => ({
     key: `${compKey}/value/${v.id}`,
     kind: "value",
@@ -103,6 +141,7 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
     detail: { id: v.id, type: v.valueType, default: v.default ?? "none" },
     refId: v.id,
     componentId,
+    origin: null,
     children: [],
   }));
 
@@ -115,6 +154,7 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
     detail: {},
     refId: null,
     componentId,
+    origin: null,
     children: kids,
   });
   return [
@@ -124,7 +164,7 @@ function benchmarkChildren(compKey: string, componentId: string, b: BenchmarkDto
   ];
 }
 
-function componentNode(c: ComponentDto): TreeNode {
+function componentNode(c: ComponentDto, tailoring: TailoringDto | null): TreeNode {
   const key = `comp/${c.id}`;
   if (c.benchmark) {
     return {
@@ -140,7 +180,8 @@ function componentNode(c: ComponentDto): TreeNode {
       },
       refId: c.benchmark.id,
       componentId: c.id,
-      children: benchmarkChildren(key, c.id, c.benchmark),
+      origin: null,
+      children: benchmarkChildren(key, c.id, c.benchmark, tailoring),
     };
   }
   return {
@@ -152,12 +193,13 @@ function componentNode(c: ComponentDto): TreeNode {
     detail: { id: c.id, summary: c.summary },
     refId: null,
     componentId: c.id,
+    origin: null,
     children: [],
   };
 }
 
-export function buildTree(doc: DocDto): TreeNode[] {
-  return doc.components.map(componentNode);
+export function buildTree(doc: DocDto, tailoring: TailoringDto | null = null): TreeNode[] {
+  return doc.components.map((c) => componentNode(c, tailoring));
 }
 
 /**

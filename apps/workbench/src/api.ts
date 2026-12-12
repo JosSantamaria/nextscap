@@ -27,6 +27,8 @@ export interface ProfileDto {
   extends: string | null;
   selects: number;
   setValues: number;
+  /** Rules selected under this profile, or null if it could not be resolved. */
+  selectedRules: number | null;
   range: Range;
 }
 
@@ -90,14 +92,41 @@ export interface Fragment {
   startLine: number;
 }
 
-/** Opens the native file dialog (driven from Rust). Resolves to null if cancelled. */
-export function openDocument(): Promise<DocDto | null> {
-  return invoke<DocDto | null>("open_document");
+export interface TailoringProfileDto {
+  id: string;
+  title: string | null;
+  extends: string | null;
+  selects: number;
+  setValues: number;
+  selectedRules: number | null;
+  /** False if the profile references ids that are not in the benchmark. */
+  valid: boolean;
 }
 
-/** The document passed on the command line, if any (null otherwise). */
-export function startupDocument(): Promise<DocDto | null> {
-  return invoke<DocDto | null>("startup_document");
+export interface TailoringDto {
+  fileName: string;
+  profiles: TailoringProfileDto[];
+  notes: string[];
+}
+
+/** A Tailoring file is added on top of the current benchmark; anything else replaces it. */
+export type OpenOutcome =
+  | { type: "document"; doc: DocDto }
+  | { type: "tailoring"; info: TailoringDto };
+
+/** Opens the native file dialog (driven from Rust). Resolves to null if cancelled. */
+export function openDocument(): Promise<OpenOutcome | null> {
+  return invoke<OpenOutcome | null>("open_document");
+}
+
+/** Native dialog restricted to Tailoring files, applied over the loaded benchmark. */
+export function loadTailoring(): Promise<OpenOutcome | null> {
+  return invoke<OpenOutcome | null>("load_tailoring");
+}
+
+/** Files passed on the command line, already loaded, in order (empty when none). */
+export function startupDocument(): Promise<OpenOutcome[]> {
+  return invoke<OpenOutcome[]>("startup_document");
 }
 
 /** Fetches a bounded fragment of the loaded document. */
@@ -181,3 +210,8 @@ export function tailorOpen(componentId: string): Promise<TailorView | null> {
 
 /** Current tailoring state, or null when there is no active session. */
 export const tailorView = (): Promise<TailorView | null> => invoke<TailorView | null>("tailor_view");
+
+/** Continues editing a profile of the loaded Tailoring file. */
+export function tailorEditProfile(componentId: string, profileId: string): Promise<TailorView> {
+  return invoke<TailorView>("tailor_edit_profile", { componentId, profileId });
+}

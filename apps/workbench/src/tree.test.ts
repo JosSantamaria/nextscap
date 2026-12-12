@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { DocDto } from "./api";
 import { buildTree, expandableKeys, filterTree } from "./tree";
+import type { TailoringDto } from "./api";
 
 const doc: DocDto = {
   name: "x.xml",
@@ -23,7 +24,7 @@ const doc: DocDto = {
         version: "1",
         range: [0, 100],
         profiles: [
-          { id: "p1", title: "Base", extends: null, selects: 1, setValues: 0, range: [1, 2] },
+          { id: "p1", title: "Base", extends: null, selects: 1, setValues: 0, selectedRules: 12, range: [1, 2] },
         ],
         groups: [
           { id: "g_outer", title: "Outer", parent: null, range: [3, 4] },
@@ -91,5 +92,39 @@ describe("filterTree", () => {
 
   it("returns nothing when nothing matches", () => {
     expect(filterTree(tree, "zzz-no-match")).toEqual([]);
+  });
+});
+
+describe("profiles", () => {
+  const tailoring: TailoringDto = {
+    fileName: "mine.xml",
+    notes: [],
+    profiles: [
+      { id: "p_mine", title: "My profile", extends: "p1", selects: 3, setValues: 1, selectedRules: 7, valid: true },
+      { id: "p_bad", title: null, extends: null, selects: 1, setValues: 0, selectedRules: null, valid: false },
+    ],
+  };
+
+  it("shows the number of selected rules next to each profile", () => {
+    const profiles = buildTree(doc)[0]!.children[0]!;
+    expect(profiles.children[0]!.label).toBe("Base (12)");
+    expect(profiles.label).toBe("Profiles (1)");
+  });
+
+  it("keeps every benchmark profile when a tailoring file is loaded and appends its profiles", () => {
+    const profiles = buildTree(doc, tailoring)[0]!.children[0]!;
+    expect(profiles.children.map((p) => p.origin)).toEqual(["benchmark", "tailoring", "tailoring"]);
+    expect(profiles.label).toBe("Profiles (3)");
+    const mine = profiles.children[1]!;
+    expect(mine.label).toBe("My profile (7) · tailoring");
+    expect(mine.range).toBeNull();
+    expect(mine.detail.source).toContain("mine.xml");
+    expect(profiles.children[2]!.detail.status).toContain("missing");
+  });
+
+  it("can find tailoring profiles with the filter", () => {
+    const f = filterTree(buildTree(doc, tailoring), "my profile");
+    expect(JSON.stringify(f)).toContain("p_mine");
+    expect(JSON.stringify(f)).not.toContain("p_bad");
   });
 });

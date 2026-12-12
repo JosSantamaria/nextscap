@@ -7,6 +7,14 @@ const SOURCE = `<xccdf:Rule id="r_ssh" severity="high">
   <xccdf:title>Disable SSH root login</xccdf:title>
 </xccdf:Rule>`;
 
+const tailoringInfo = {
+  fileName: "mine.xml",
+  notes: [],
+  profiles: [
+    { id: "p_mine", title: "My tailored profile", extends: "p", selects: 2, setValues: 1, selectedRules: 7, valid: true },
+  ],
+};
+
 const doc = {
   name: "demo-ds.xml",
   size: 2048,
@@ -24,7 +32,7 @@ const doc = {
       summary: "1 profiles, 1 rules",
       benchmark: {
         id: "bench", title: "Demo benchmark", version: "1", range: [0, 500],
-        profiles: [{ id: "p", title: "Base profile", extends: null, selects: 1, setValues: 0, range: [10, 50] }],
+        profiles: [{ id: "p", title: "Base profile", extends: null, selects: 1, setValues: 0, selectedRules: 12, range: [10, 50] }],
         groups: [{ id: "g_ssh", title: "SSH", parent: null, range: [60, 400] }],
         rules: [{ id: "r_ssh", title: "Disable SSH root login", severity: "high", selected: true, parent: "g_ssh", checks: ["oval | f.xml#def1"], range: [70, 200] }],
         values: [{ id: "v_timeout", title: "Timeout", valueType: "number", default: "5", range: [11, 12] }],
@@ -36,14 +44,22 @@ const doc = {
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(
-    ({ doc, source }) => {
+    ({ doc, source, tailoringInfo }) => {
       const calls: unknown[] = [];
+      let opens = 0;
       (window as unknown as { __calls: unknown[] }).__calls = calls;
       (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
         invoke: async (cmd: string, args: { start: number; end: number }) => {
           calls.push({ cmd, args });
-          if (cmd === "startup_document") return null;
-          if (cmd === "open_document") return doc;
+          if (cmd === "startup_document") return [];
+          if (cmd === "open_document") {
+            // First open loads the benchmark; later opens pick a tailoring file (as a real user did).
+            opens += 1;
+            return opens === 1
+              ? { type: "document", doc }
+              : { type: "tailoring", info: tailoringInfo };
+          }
+          if (cmd === "load_tailoring") return { type: "tailoring", info: tailoringInfo };
           if (cmd === "get_source_range") {
             if (args.start === 100) throw "range out of bounds";
             return { text: source, truncated: false, totalBytes: source.length, startLine: 40 };
@@ -52,7 +68,7 @@ test.beforeEach(async ({ page }) => {
         },
       };
     },
-    { doc, source: SOURCE },
+    { doc, source: SOURCE, tailoringInfo },
   );
   await page.goto("/");
 });
@@ -103,7 +119,7 @@ test("a rejected file shows an alert", async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string) => {
-        if (cmd === "startup_document") return null;
+        if (cmd === "startup_document") return [];
         throw "DTD/DOCTYPE is not allowed";
       },
     };
@@ -153,6 +169,9 @@ test.describe("tailoring", () => {
             return view();
           case "tailor_view":
             return active ? view() : null;
+          case "tailor_edit_profile":
+            active = true;
+            return view();
           case "tailor_apply": {
             const op = a.op!;
             const next = { ...cur };
@@ -274,5 +293,84 @@ test.describe("tailoring", () => {
     await dlg.getByRole("button", { name: "Keep editing" }).click();
     await expect(dlg).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Tailoring" })).toBeVisible();
+  });
+});
+
+test.describe("tailoring file on top of the benchmark", () => {
+  test("loading a tailoring keeps every benchmark profile and adds its own", async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await expect(page.getByText("Base profile (12)")).toBeVisible();
+    await page.getByRole("button", { name: "Load tailoring…" }).click();
+    await expect(page.getByRole("status").first()).toContainText("Loaded 1 profile(s) from mine.xml");
+    await expect(page.getByText("Profiles (2)")).toBeVisible();
+    await expect(page.getByText("Base profile (12)")).toBeVisible();
+    await expect(page.getByText("My tailored profile (7) · tailoring")).toBeVisible();
+  });
+
+  test("opening a tailoring through Open SCAP file does not replace the loaded benchmark", async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click(); // 2nd pick = tailoring
+    await expect(page.getByText("demo-ds.xml · datastream")).toBeVisible();
+    await expect(page.getByText("Base profile (12)")).toBeVisible();
+    await expect(page.getByText("My tailored profile (7) · tailoring")).toBeVisible();
+  });
+
+  test("a tailoring profile can be edited and a benchmark profile can be customized", async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await page.getByRole("button", { name: "Load tailoring…" }).click();
+    await page.getByRole("button", { name: /My tailored profile/ }).click();
+    await expect(page.locator(".details dd", { hasText: "tailoring file mine.xml" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Edit this profile" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Customize this profile…" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: /^Base profile/ }).click();
+    await page.getByRole("button", { name: "Customize this profile…" }).click();
+    await expect(page.getByLabel("Base profile")).toHaveValue("p");
+  });
+});
+
+test.describe("resizable sidebar", () => {
+  const width = (page: import("@playwright/test").Page) =>
+    page.locator("aside.sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+
+  test.beforeEach(async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+  });
+
+  test("dragging the handle resizes the sidebar within limits", async ({ page }) => {
+    expect(await width(page)).toBe(340);
+    const handle = page.getByRole("separator", { name: "Resize sidebar" });
+    const box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(600, box.y + 100, { steps: 5 });
+    await page.mouse.up();
+    expect(await width(page)).toBe(600);
+
+    await page.mouse.move(600, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(5, box.y + 100, { steps: 5 });
+    await page.mouse.up();
+    expect(await width(page)).toBe(220); // minimum
+  });
+
+  test("keyboard resizes, double click resets, and the width is remembered", async ({ page }) => {
+    const handle = page.getByRole("separator", { name: "Resize sidebar" });
+    await handle.focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await width(page)).toBe(356);
+    await page.keyboard.press("Shift+ArrowRight");
+    expect(await width(page)).toBe(420);
+    await expect(handle).toHaveAttribute("aria-valuenow", "420");
+
+    await page.reload();
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    expect(await width(page)).toBe(420);
+
+    await page.getByRole("separator", { name: "Resize sidebar" }).dblclick();
+    expect(await width(page)).toBe(340);
+    await handle.focus();
+    await page.keyboard.press("Home");
+    expect(await width(page)).toBe(220);
   });
 });

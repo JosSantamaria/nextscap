@@ -30,7 +30,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .empty { margin: auto; max-width: 560px; text-align: center; padding: 24px; }
 .empty h1 { font-size: 20px; }
 .body { display: flex; flex: 1; min-height: 0; }
-.sidebar { width: 340px; min-width: 240px; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel); }
+.sidebar { flex: none; min-width: 0; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--panel); }
 .sidebar input[type="search"] { margin: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
 .tree-scroll { flex: 1; overflow: auto; padding-bottom: 12px; }
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
@@ -84,3 +84,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .error { color: var(--error); margin: 0; }
 .tailor-controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
 .tailor-controls input:not([type="checkbox"]) { min-width: 220px; }
+
+.splitter { flex: none; width: 6px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 1; touch-action: none; }
+.splitter::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s; }
+.splitter:hover::after, .splitter:focus-visible::after { background: var(--accent); }
+.label { min-width: 0; }

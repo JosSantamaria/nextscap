@@ -7,13 +7,17 @@ import {
   type DocDto,
   type Fragment,
   type Op,
+  type OpenOutcome,
   type Range,
   type TailorView,
+  type TailoringDto,
   getSourceRange,
+  loadTailoring,
   openDocument,
   startupDocument,
   tailorApply,
   tailorClose,
+  tailorEditProfile,
   tailorOpen,
   tailorRedo,
   tailorSave,
@@ -23,11 +27,26 @@ import {
 } from "./api";
 import { Diagnostics } from "./Diagnostics";
 import { SourceView } from "./SourceView";
+import { Splitter } from "./Splitter";
 import { TailorBar } from "./TailorBar";
 import { TailorDetails } from "./TailorDetails";
 import { TailorStart } from "./TailorStart";
 import { type Tailoring, TreeView } from "./TreeView";
 import { type TreeNode, buildTree, expandableKeys, filterTree } from "./tree";
+
+const SIDEBAR_DEFAULT = 340;
+const SIDEBAR_MIN = 220;
+const SIDEBAR_KEY = "nextscap.sidebarWidth";
+
+function initialSidebarWidth(): number {
+  try {
+    const v = Number(window.localStorage.getItem(SIDEBAR_KEY));
+    if (Number.isFinite(v) && v >= SIDEBAR_MIN) return v;
+  } catch {
+    // storage unavailable: use the default
+  }
+  return SIDEBAR_DEFAULT;
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,9 +68,21 @@ export function App() {
   const [tailor, setTailor] = useState<TailorView | null>(null);
   const [showStart, setShowStart] = useState(false);
   const [discard, setDiscard] = useState<(() => void) | null>(null);
+  const [tailoringInfo, setTailoringInfo] = useState<TailoringDto | null>(null);
+  const [startBase, setStartBase] = useState<string | undefined>(undefined);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(initialSidebarWidth);
   const request = useRef(0);
 
-  const tree = useMemo(() => (doc ? buildTree(doc) : []), [doc]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, String(Math.round(sidebarWidth)));
+    } catch {
+      // not persisted; harmless
+    }
+  }, [sidebarWidth]);
+  const sidebarMax = Math.max(SIDEBAR_MIN + 100, Math.floor(window.innerWidth * 0.7));
+
+  const tree = useMemo(() => (doc ? buildTree(doc, tailoringInfo) : []), [doc, tailoringInfo]);
   const filtered = useMemo(() => filterTree(tree, query), [tree, query]);
   const effectiveExpanded = useMemo(
     () => (query.trim() ? new Set(expandableKeys(filtered)) : expanded),
@@ -93,6 +124,7 @@ export function App() {
   const applyDoc = useCallback((d: DocDto) => {
     setDoc(d);
     setTailor(null);
+    setTailoringInfo(null);
     setShowStart(false);
     setQuery("");
     setSelected(null);
@@ -102,28 +134,57 @@ export function App() {
     setExpanded(new Set(roots.flatMap((r) => [r.key, ...r.children.map((c) => c.key)])));
   }, []);
 
+  const applyOutcome = useCallback(
+    (o: OpenOutcome) => {
+      if (o.type === "document") {
+        applyDoc(o.doc);
+        return;
+      }
+      // A tailoring file is added on top of the benchmark: every benchmark profile stays listed.
+      setTailoringInfo(o.info);
+      setTailor(null);
+      setShowStart(false);
+      setNotice(
+        `Loaded ${o.info.profiles.length} profile(s) from ${o.info.fileName}. All benchmark profiles are still available.`,
+      );
+    },
+    [applyDoc],
+  );
+
   const onOpen = useCallback(async () => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const d = await openDocument();
-      if (d) applyDoc(d);
+      const o = await openDocument();
+      if (o) applyOutcome(o);
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
-  }, [applyDoc]);
+  }, [applyOutcome]);
+
+  const onLoadTailoring = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const o = await loadTailoring();
+      if (o) applyOutcome(o);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [applyOutcome]);
 
   // A file given on the command line opens at startup.
   useEffect(() => {
     void startupDocument()
-      .then((d) => {
-        if (d) applyDoc(d);
-      })
+      .then((outcomes) => outcomes.forEach(applyOutcome))
       .catch((e) => setError(String(e)));
-  }, [applyDoc]);
+  }, [applyOutcome]);
 
   const onSelect = useCallback(
     (n: TreeNode) => {
@@ -258,8 +319,19 @@ export function App() {
         <button className="primary" onClick={() => guarded(() => void onOpen())} disabled={busy}>
           {busy ? "Working…" : "Open SCAP file…"}
         </button>
+        {benchComp?.benchmark && (
+          <button onClick={() => guarded(() => void onLoadTailoring())} disabled={busy}>
+            Load tailoring…
+          </button>
+        )}
         {benchComp?.benchmark && !tailor && (
-          <button onClick={() => setShowStart(true)} disabled={busy}>
+          <button
+            onClick={() => {
+              setStartBase(undefined);
+              setShowStart(true);
+            }}
+            disabled={busy}
+          >
             Customize profile…
           </button>
         )}
@@ -305,6 +377,11 @@ export function App() {
           </button>
         </div>
       )}
+      {tailoringInfo && tailoringInfo.notes.length > 0 && (
+        <div className="banner warn" role="status">
+          {tailoringInfo.fileName}: {tailoringInfo.notes.join(" · ")}
+        </div>
+      )}
       {tailor && tailor.notes.length > 0 && (
         <div className="banner warn" role="status">
           {tailor.notes.join(" · ")}
@@ -343,7 +420,7 @@ export function App() {
         </main>
       ) : (
         <div className="body">
-          <aside className="sidebar">
+          <aside className="sidebar" style={{ width: sidebarWidth }}>
             <input
               type="search"
               placeholder="Filter by id or title…"
@@ -366,11 +443,19 @@ export function App() {
               )}
             </div>
           </aside>
+          <Splitter
+            width={sidebarWidth}
+            min={SIDEBAR_MIN}
+            max={sidebarMax}
+            onChange={setSidebarWidth}
+            onReset={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+          />
 
           <section className="content">
             {showStart && benchComp?.benchmark && !tailor && (
               <TailorStart
                 benchmark={benchComp.benchmark}
+                initialBase={startBase}
                 busy={busy}
                 onStart={startTailoring}
                 onOpenExisting={openExisting}
@@ -391,6 +476,30 @@ export function App() {
                     ))}
                   </dl>
                   {tailor && <TailorDetails node={selected} view={tailor} onApply={applyOp} />}
+                  {!tailor && selected.kind === "profile" && selected.refId && (
+                    <div className="tailor-controls">
+                      {selected.origin === "tailoring" ? (
+                        <button
+                          onClick={() =>
+                            void run(() => tailorEditProfile(selected.componentId, selected.refId ?? ""))
+                          }
+                          disabled={busy}
+                        >
+                          Edit this profile
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setStartBase(selected.refId ?? undefined);
+                            setShowStart(true);
+                          }}
+                          disabled={busy}
+                        >
+                          Customize this profile…
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </>
               ) : (
                 <p className="muted">Select an item in the tree, or a finding below.</p>

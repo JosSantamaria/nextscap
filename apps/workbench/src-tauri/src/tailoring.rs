@@ -21,6 +21,102 @@ use xml_hardened::Limits;
 
 use crate::{AppState, Inner, read_bounded};
 
+/// A Tailoring file loaded on top of the benchmark.
+pub struct TailoringLoaded {
+    file_name: String,
+    profiles: Vec<TailoredProfile>,
+    /// Profile ids that reference things missing from the benchmark.
+    invalid: HashSet<String>,
+    notes: Vec<String>,
+}
+
+/// One profile of a loaded Tailoring file, as shown in the profile list.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TailoringProfileDto {
+    /// Profile id.
+    pub id: String,
+    /// Title.
+    pub title: Option<String>,
+    /// Base profile.
+    pub extends: Option<String>,
+    /// Number of explicit selections.
+    pub selects: usize,
+    /// Number of value assignments.
+    pub set_values: usize,
+    /// Rules selected under this profile.
+    pub selected_rules: Option<usize>,
+    /// False if the profile references ids missing from the benchmark.
+    pub valid: bool,
+}
+
+/// Summary of a loaded Tailoring file for the UI.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TailoringDto {
+    /// File name (never the full path).
+    pub file_name: String,
+    /// Its profiles.
+    pub profiles: Vec<TailoringProfileDto>,
+    /// Problems found while reading and checking it.
+    pub notes: Vec<String>,
+}
+
+impl TailoringLoaded {
+    pub(crate) fn from_parsed(
+        name: &str,
+        t: &scap_parser::Tailoring,
+        diags: &scap_parser::Diagnostics,
+    ) -> Self {
+        Self {
+            file_name: name.to_string(),
+            profiles: t.profiles.iter().map(TailoredProfile::from).collect(),
+            invalid: HashSet::new(),
+            notes: diags
+                .items()
+                .iter()
+                .filter(|d| d.severity != scap_parser::Severity::Info)
+                .map(|d| d.message.clone())
+                .collect(),
+        }
+    }
+
+    /// Records which profiles do not match the benchmark.
+    pub(crate) fn check_against(&mut self, b: &Benchmark) {
+        for p in &self.profiles {
+            let problems = validate(b, p);
+            for d in problems.items() {
+                self.notes.push(format!("{}: {}", p.id, d.message));
+            }
+            if problems.has_errors() {
+                self.invalid.insert(p.id.clone());
+            }
+        }
+    }
+
+    pub(crate) fn dto(&self, b: &Benchmark) -> TailoringDto {
+        TailoringDto {
+            file_name: self.file_name.clone(),
+            profiles: self
+                .profiles
+                .iter()
+                .map(|p| TailoringProfileDto {
+                    id: p.id.clone(),
+                    title: p.title.clone(),
+                    extends: p.extends.clone(),
+                    selects: p.selects.len(),
+                    set_values: p.set_values.len(),
+                    selected_rules: scap_tailor::resolve_with(b, &self.profiles, p)
+                        .ok()
+                        .map(|e| e.selected_count()),
+                    valid: !self.invalid.contains(&p.id),
+                })
+                .collect(),
+            notes: self.notes.clone(),
+        }
+    }
+}
+
 /// Active tailoring session plus bookkeeping for unsaved-change tracking.
 pub struct Tailor {
     session: Session,
@@ -338,6 +434,40 @@ pub async fn tailor_save(
         .map(str::to_string))
 }
 
+/// Continues editing a profile of the loaded Tailoring file.
+#[tauri::command]
+pub fn tailor_edit_profile(
+    state: State<'_, AppState>,
+    component_id: String,
+    profile_id: String,
+) -> Result<TailorView, String> {
+    let mut inner = lock(&state)?;
+    let benchmark = benchmark_for(&inner, &component_id)?;
+    let profile = inner
+        .loaded
+        .as_ref()
+        .and_then(|l| l.tailoring.as_ref())
+        .and_then(|t| t.profiles.iter().find(|p| p.id == profile_id))
+        .cloned()
+        .ok_or_else(|| format!("profile '{profile_id}' is not in the loaded tailoring file"))?;
+    let problems = validate(&benchmark, &profile);
+    if problems.has_errors() {
+        let msgs: Vec<_> = problems.items().iter().map(|d| d.message.clone()).collect();
+        return Err(format!(
+            "this profile does not match the loaded benchmark: {}",
+            msgs.join("; ")
+        ));
+    }
+    let tailor = Tailor {
+        saved: profile.clone(),
+        session: Session::from_existing(benchmark, profile),
+        notes: problems.items().iter().map(|d| d.message.clone()).collect(),
+    };
+    let v = view(&tailor)?;
+    inner.tailor = Some(tailor);
+    Ok(v)
+}
+
 /// Opens an existing Tailoring file (native dialog) and continues editing its profile.
 #[tauri::command]
 pub async fn tailor_open(
@@ -403,7 +533,7 @@ pub async fn tailor_open(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
 
@@ -496,6 +626,7 @@ mod tests {
                 name: "mini.xml".into(),
                 bytes: MINI.as_bytes().to_vec(),
                 benchmarks: Vec::new(),
+                tailoring: None,
             }),
             tailor: None,
         };
@@ -504,5 +635,59 @@ mod tests {
         assert!(xml.contains("<benchmark href=\"mini.xml\"/>"));
         let parsed = scap_parser::parse_document(xml.as_bytes(), &Limits::default()).unwrap();
         assert!(matches!(parsed.value, ScapDocument::Tailoring(_)));
+    }
+
+    fn tailoring_file(profile: TailoredProfile) -> String {
+        to_xml(&TailoringFile {
+            id: "xccdf_t_tailoring_1".into(),
+            benchmark_href: Some("mini.xml".into()),
+            version: "1".into(),
+            version_time: "2026-12-12T00:00:00".into(),
+            profile,
+        })
+    }
+
+    fn loaded_from(xml: &str, b: &Benchmark) -> TailoringLoaded {
+        let parsed = scap_parser::parse_document(xml.as_bytes(), &Limits::default()).unwrap();
+        let ScapDocument::Tailoring(t) = &parsed.value else {
+            panic!("not a tailoring");
+        };
+        let mut tl = TailoringLoaded::from_parsed("t.xml", t, &parsed.diagnostics);
+        tl.check_against(b);
+        tl
+    }
+
+    #[test]
+    fn tailoring_overlay_lists_its_profiles_with_selection_counts() {
+        let b = sample();
+        let mut p = started().session.profile().clone();
+        p.selects
+            .push(("xccdf_example_rule_ssh_root".into(), false));
+        let tl = loaded_from(&tailoring_file(p), &b);
+        let dto = tl.dto(&b);
+        assert_eq!(dto.file_name, "t.xml");
+        assert_eq!(dto.profiles.len(), 1);
+        assert!(dto.profiles[0].valid);
+        assert_eq!(
+            dto.profiles[0].selected_rules,
+            Some(0),
+            "rule deselected by the tailoring"
+        );
+        assert_eq!(
+            dto.profiles[0].extends.as_deref(),
+            Some("xccdf_example_profile_strict")
+        );
+        assert!(dto.notes.is_empty());
+    }
+
+    #[test]
+    fn tailoring_with_unknown_ids_is_flagged_not_hidden() {
+        let b = sample();
+        let mut p = started().session.profile().clone();
+        p.selects.push(("ghost_rule".into(), true));
+        let tl = loaded_from(&tailoring_file(p), &b);
+        let dto = tl.dto(&b);
+        assert!(!dto.profiles[0].valid);
+        assert!(dto.notes.iter().any(|n| n.contains("ghost_rule")));
     }
 }

@@ -9,6 +9,7 @@
 use scap_parser::{Benchmark, ComponentContent, Diagnostics, LineIndex, ScapDocument, Severity};
 use std::sync::Arc;
 
+use scap_tailor::{TailoredProfile, resolve};
 use serde::Serialize;
 
 /// Byte range `[start, end)`.
@@ -99,6 +100,8 @@ pub struct ProfileDto {
     pub selects: usize,
     /// Number of `set-value` entries.
     pub set_values: usize,
+    /// Rules selected under this profile (after inheritance and group cascade).
+    pub selected_rules: Option<usize>,
     /// Source range.
     pub range: Range,
 }
@@ -186,6 +189,9 @@ fn benchmark_dto(b: &Benchmark) -> BenchmarkDto {
                 extends: p.extends.clone(),
                 selects: p.selects.len(),
                 set_values: p.set_values.len(),
+                selected_rules: resolve(b, &TailoredProfile::from(p))
+                    .ok()
+                    .map(|e| e.selected_count()),
                 range: r(&p.range),
             })
             .collect(),
@@ -232,7 +238,13 @@ fn benchmark_dto(b: &Benchmark) -> BenchmarkDto {
                 id: v.id.clone(),
                 title: v.title.clone(),
                 value_type: v.value_type.clone(),
-                default: v.default.clone(),
+                // Content often has no <default>; the <value> without a selector is the default.
+                default: v.default.clone().or_else(|| {
+                    v.options
+                        .iter()
+                        .find(|(selector, _)| selector.is_none())
+                        .map(|(_, text)| text.clone())
+                }),
                 range: r(&v.range),
             })
             .collect(),
@@ -318,13 +330,26 @@ pub type Benchmarks = Vec<(String, Arc<Benchmark>)>;
 ///
 /// # Errors
 /// Returns a user-presentable message if the content is rejected.
+#[cfg(test)]
 pub fn build(
     name: &str,
     bytes: &[u8],
     limits: &xml_hardened::Limits,
 ) -> Result<(DocDto, Benchmarks), String> {
     let parsed = scap_parser::parse_document(bytes, limits).map_err(|e| e.to_string())?;
-    // `parse_document` succeeded, so the bytes are valid UTF-8.
+    build_from(name, bytes, &parsed)
+}
+
+/// Builds the UI view from an already parsed document.
+///
+/// # Errors
+/// Fails only if `bytes` is not valid UTF-8 (cannot happen for successfully parsed input).
+pub fn build_from(
+    name: &str,
+    bytes: &[u8],
+    parsed: &scap_parser::Parsed<ScapDocument>,
+) -> Result<(DocDto, Benchmarks), String> {
+    // A successful parse implies valid UTF-8.
     let source = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
 
     let (kind, components) = match &parsed.value {
@@ -454,5 +479,22 @@ mod tests {
         )
         .unwrap();
         assert!(!doc.name.contains('/'));
+    }
+
+    #[test]
+    fn value_default_falls_back_to_the_selectorless_value() {
+        let xml = r#"<Benchmark xmlns="http://checklists.nist.gov/xccdf/1.2" id="b">
+          <Value id="v_a" type="boolean"><value>false</value><value selector="on">true</value></Value>
+          <Value id="v_b" type="number"><default>5</default><value>9</value></Value>
+          <Value id="v_c" type="string"><value selector="x">only-selector</value></Value></Benchmark>"#;
+        let doc = build_doc("b.xml", xml.as_bytes(), &xml_hardened::Limits::default()).unwrap();
+        let vals = &doc.components[0].benchmark.as_ref().unwrap().values;
+        assert_eq!(vals[0].default.as_deref(), Some("false"));
+        assert_eq!(
+            vals[1].default.as_deref(),
+            Some("5"),
+            "explicit <default> wins"
+        );
+        assert_eq!(vals[2].default, None);
     }
 }

@@ -29,6 +29,9 @@ pub(crate) struct Loaded {
     pub(crate) name: String,
     pub(crate) bytes: Vec<u8>,
     pub(crate) benchmarks: dto::Benchmarks,
+    /// Tailoring file loaded on top of the benchmark (its profiles are listed with the
+    /// benchmark's own, as SCAP Workbench does).
+    pub(crate) tailoring: Option<tailoring::TailoringLoaded>,
 }
 
 /// Mutable application state.
@@ -38,9 +41,10 @@ pub(crate) struct Inner {
     pub(crate) tailor: Option<tailoring::Tailor>,
 }
 
-/// File passed on the command line (`nextscap-workbench file.xml`). It comes from the
-/// launching process, never from the webview.
-struct StartupFile(Option<std::path::PathBuf>);
+/// Files passed on the command line (`nextscap-workbench content.xml [tailoring.xml]`). They come
+/// from the launching process, never from the webview. The first is the content; a Tailoring file
+/// given afterwards is applied on top of it.
+struct StartupFile(Vec<std::path::PathBuf>);
 
 #[derive(Default)]
 pub(crate) struct AppState {
@@ -59,22 +63,39 @@ pub(crate) fn read_bounded(path: &Path, limits: &Limits) -> Result<Vec<u8>, Stri
     Ok(data)
 }
 
-fn load_file(path: &Path) -> Result<(DocDto, Loaded), String> {
+/// What a file turned out to be.
+enum Opened {
+    Document(Box<(DocDto, Loaded)>),
+    Tailoring(tailoring::TailoringLoaded),
+}
+
+/// Reads and parses `path`. With `as_overlay`, a Tailoring file is returned as such instead of
+/// being shown as a standalone document.
+fn load_file(path: &Path, as_overlay: bool) -> Result<Opened, String> {
     let limits = Limits::default();
     let bytes = read_bounded(path, &limits)?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("document.xml");
-    let (doc, benchmarks) = dto::build(name, &bytes, &limits)?;
-    Ok((
+    let parsed = scap_parser::parse_document(&bytes, &limits).map_err(|e| e.to_string())?;
+    if as_overlay && let scap_parser::ScapDocument::Tailoring(t) = &parsed.value {
+        return Ok(Opened::Tailoring(tailoring::TailoringLoaded::from_parsed(
+            name,
+            t,
+            &parsed.diagnostics,
+        )));
+    }
+    let (doc, benchmarks) = dto::build_from(name, &bytes, &parsed)?;
+    Ok(Opened::Document(Box::new((
         doc,
         Loaded {
             name: name.to_string(),
             bytes,
             benchmarks,
+            tailoring: None,
         },
-    ))
+    ))))
 }
 
 /// A bounded piece of the loaded source.
@@ -118,52 +139,121 @@ fn fragment(bytes: &[u8], start: usize, end: usize) -> Result<Fragment, String> 
     })
 }
 
+/// Result of opening a file.
+#[derive(serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum OpenOutcome {
+    /// A document replaced the current one.
+    Document { doc: Box<DocDto> },
+    /// A Tailoring file was added on top of the current benchmark.
+    Tailoring { info: tailoring::TailoringDto },
+}
+
+/// Loads `path`. A Tailoring file is applied on top of the loaded benchmark (keeping every
+/// benchmark profile available) when there is one; otherwise it is shown as a document.
+/// With `tailoring_only`, anything that is not a Tailoring file is rejected.
 async fn load_into_state(
     state: &State<'_, AppState>,
     path: std::path::PathBuf,
-) -> Result<DocDto, String> {
-    let (doc, loaded) = tauri::async_runtime::spawn_blocking(move || load_file(&path))
-        .await
-        .map_err(|e| e.to_string())??;
+    tailoring_only: bool,
+) -> Result<OpenOutcome, String> {
+    let has_benchmark = {
+        let inner = state
+            .inner
+            .lock()
+            .map_err(|_| "state poisoned".to_string())?;
+        inner
+            .loaded
+            .as_ref()
+            .is_some_and(|l| !l.benchmarks.is_empty())
+    };
+    if tailoring_only && !has_benchmark {
+        return Err("open a benchmark or DataStream first, then load a tailoring file".to_string());
+    }
+    let opened = tauri::async_runtime::spawn_blocking(move || {
+        load_file(&path, has_benchmark || tailoring_only)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let mut inner = state
         .inner
         .lock()
         .map_err(|_| "state poisoned".to_string())?;
-    inner.loaded = Some(loaded);
-    // A new document invalidates any tailoring session (it referred to the old benchmark).
-    inner.tailor = None;
-    Ok(doc)
+    match opened {
+        Opened::Document(b) => {
+            if tailoring_only {
+                return Err("that file is not an XCCDF Tailoring document".to_string());
+            }
+            let (doc, loaded) = *b;
+            inner.loaded = Some(loaded);
+            // A new document invalidates any tailoring session (it referred to the old benchmark).
+            inner.tailor = None;
+            Ok(OpenOutcome::Document { doc: Box::new(doc) })
+        }
+        Opened::Tailoring(mut t) => {
+            let benchmark = inner
+                .loaded
+                .as_ref()
+                .and_then(|l| l.benchmarks.first())
+                .map(|(_, b)| std::sync::Arc::clone(b))
+                .ok_or("no benchmark loaded")?;
+            t.check_against(&benchmark);
+            let info = t.dto(&benchmark);
+            if let Some(l) = inner.loaded.as_mut() {
+                l.tailoring = Some(t);
+            }
+            // Loading a tailoring file replaces the previous customization, as in SCAP Workbench.
+            inner.tailor = None;
+            Ok(OpenOutcome::Tailoring { info })
+        }
+    }
 }
 
-/// Opens the native file dialog, parses the chosen file and keeps it in memory.
-/// Returns `None` if the user cancels.
+fn pick_xml(app: &tauri::AppHandle, label: &str) -> Result<Option<std::path::PathBuf>, String> {
+    app.dialog()
+        .file()
+        .add_filter(label, &["xml"])
+        .blocking_pick_file()
+        .map(|f| f.into_path().map_err(|e| e.to_string()))
+        .transpose()
+}
+
+/// Opens the native file dialog and loads the chosen file. A Tailoring file is added on top
+/// of the current benchmark instead of replacing it. Returns `None` if the user cancels.
 #[tauri::command]
 async fn open_document(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-) -> Result<Option<DocDto>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .add_filter("SCAP / XML", &["xml"])
-        .blocking_pick_file();
-    let Some(file) = picked else {
+) -> Result<Option<OpenOutcome>, String> {
+    let Some(path) = pick_xml(&app, "SCAP / XML")? else {
         return Ok(None);
     };
-    let path = file.into_path().map_err(|e| e.to_string())?;
-    load_into_state(&state, path).await.map(Some)
+    load_into_state(&state, path, false).await.map(Some)
 }
 
-/// Loads the file given on the command line, if any.
+/// Native dialog restricted to Tailoring files, applied on top of the current benchmark.
+#[tauri::command]
+async fn load_tailoring(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<OpenOutcome>, String> {
+    let Some(path) = pick_xml(&app, "XCCDF Tailoring")? else {
+        return Ok(None);
+    };
+    load_into_state(&state, path, true).await.map(Some)
+}
+
+/// Loads the files given on the command line, in order.
 #[tauri::command]
 async fn startup_document(
     state: State<'_, AppState>,
     startup: State<'_, StartupFile>,
-) -> Result<Option<DocDto>, String> {
-    match startup.0.clone() {
-        Some(path) => load_into_state(&state, path).await.map(Some),
-        None => Ok(None),
+) -> Result<Vec<OpenOutcome>, String> {
+    let mut out = Vec::new();
+    for path in startup.0.clone() {
+        out.push(load_into_state(&state, path, false).await?);
     }
+    Ok(out)
 }
 
 /// Returns a bounded fragment of the currently loaded document.
@@ -190,11 +280,13 @@ pub fn run() {
             std::env::args_os()
                 .skip(1)
                 .map(std::path::PathBuf::from)
-                .find(|p| p.is_file()),
+                .filter(|p| p.is_file())
+                .collect(),
         ))
         .invoke_handler(tauri::generate_handler![
             open_document,
             startup_document,
+            load_tailoring,
             get_source_range,
             tailoring::tailor_start,
             tailoring::tailor_view,
@@ -203,7 +295,8 @@ pub fn run() {
             tailoring::tailor_redo,
             tailoring::tailor_close,
             tailoring::tailor_save,
-            tailoring::tailor_open
+            tailoring::tailor_open,
+            tailoring::tailor_edit_profile
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
@@ -214,7 +307,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
 
     use super::*;
 
@@ -253,7 +346,10 @@ mod tests {
     fn load_file_reads_sample_and_hides_path() {
         let p = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/samples/mini-datastream.xml");
-        let (doc, loaded) = load_file(&p).unwrap();
+        let Opened::Document(b) = load_file(&p, false).unwrap() else {
+            panic!("expected a document");
+        };
+        let (doc, loaded) = *b;
         assert_eq!(doc.name, "mini-datastream.xml");
         assert_eq!(doc.size, loaded.bytes.len());
         assert_eq!(loaded.benchmarks.len(), 1);
@@ -262,6 +358,6 @@ mod tests {
 
     #[test]
     fn load_file_reports_missing_file() {
-        assert!(load_file(Path::new("/nonexistent/x.xml")).is_err());
+        assert!(load_file(Path::new("/nonexistent/x.xml"), false).is_err());
     }
 }
