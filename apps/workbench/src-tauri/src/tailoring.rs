@@ -434,6 +434,113 @@ pub async fn tailor_save(
         .map(str::to_string))
 }
 
+/// Selects which benchmark of a multi-benchmark DataStream tailoring and previews apply to.
+/// Any loaded tailoring file and editing session belong to the previous benchmark and are dropped.
+#[tauri::command]
+pub fn set_active_component(
+    state: State<'_, AppState>,
+    component_id: String,
+) -> Result<(), String> {
+    let mut inner = lock(&state)?;
+    benchmark_for(&inner, &component_id)?;
+    if let Some(l) = inner.loaded.as_mut() {
+        l.active = component_id;
+        l.tailoring = None;
+    }
+    inner.tailor = None;
+    Ok(())
+}
+
+/// Rules selected by a profile (benchmark or tailoring), for the "selected rules only" preview.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewDto {
+    /// Ids of the selected rules.
+    pub selected_rules: Vec<String>,
+    /// Total rules in the benchmark.
+    pub total_rules: usize,
+}
+
+/// Resolves the effective selection of `profile_id` (looked up in the tailoring file first).
+#[tauri::command]
+pub fn profile_preview(
+    state: State<'_, AppState>,
+    component_id: String,
+    profile_id: String,
+) -> Result<PreviewDto, String> {
+    let inner = lock(&state)?;
+    let benchmark = benchmark_for(&inner, &component_id)?;
+    let extra: Vec<TailoredProfile> = inner
+        .loaded
+        .as_ref()
+        .and_then(|l| l.tailoring.as_ref())
+        .map(|t| t.profiles.clone())
+        .unwrap_or_default();
+    compute_preview(&benchmark, &extra, &profile_id)
+}
+
+/// Effective selection of `profile_id`, looked up in `extra` (tailoring profiles) first.
+fn compute_preview(
+    benchmark: &Benchmark,
+    extra: &[TailoredProfile],
+    profile_id: &str,
+) -> Result<PreviewDto, String> {
+    let profile = extra
+        .iter()
+        .find(|p| p.id == profile_id)
+        .cloned()
+        .or_else(|| {
+            benchmark
+                .profiles
+                .iter()
+                .find(|p| p.id == profile_id)
+                .map(TailoredProfile::from)
+        })
+        .ok_or_else(|| format!("unknown profile '{profile_id}'"))?;
+    let eff = scap_tailor::resolve_with(benchmark, extra, &profile).map_err(|e| e.to_string())?;
+    Ok(PreviewDto {
+        total_rules: eff.rules.len(),
+        selected_rules: eff
+            .rules
+            .iter()
+            .filter(|r| r.selected)
+            .map(|r| r.id.clone())
+            .collect(),
+    })
+}
+
+/// Removes a profile from the loaded tailoring (not from the file on disk). Returns the updated
+/// tailoring summary, or `None` when no profiles remain.
+#[tauri::command]
+pub fn tailoring_delete_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Option<TailoringDto>, String> {
+    let mut inner = lock(&state)?;
+    let active = inner
+        .loaded
+        .as_ref()
+        .map(|l| l.active.clone())
+        .unwrap_or_default();
+    let benchmark = benchmark_for(&inner, &active)?;
+    let loaded = inner.loaded.as_mut().ok_or("no document loaded")?;
+    let tl = loaded.tailoring.as_mut().ok_or("no tailoring loaded")?;
+    let before = tl.profiles.len();
+    tl.profiles.retain(|p| p.id != profile_id);
+    if tl.profiles.len() == before {
+        return Err(format!(
+            "profile '{profile_id}' is not in the loaded tailoring file"
+        ));
+    }
+    tl.invalid.remove(&profile_id);
+    if tl.profiles.is_empty() {
+        loaded.tailoring = None;
+        return Ok(None);
+    }
+    let dto = tl.dto(&benchmark);
+    Ok(Some(dto))
+}
+
 /// Continues editing a profile of the loaded Tailoring file.
 #[tauri::command]
 pub fn tailor_edit_profile(
@@ -626,6 +733,7 @@ mod tests {
                 name: "mini.xml".into(),
                 bytes: MINI.as_bytes().to_vec(),
                 benchmarks: Vec::new(),
+                active: String::new(),
                 tailoring: None,
             }),
             tailor: None,
@@ -689,5 +797,27 @@ mod tests {
         let dto = tl.dto(&b);
         assert!(!dto.profiles[0].valid);
         assert!(dto.notes.iter().any(|n| n.contains("ghost_rule")));
+    }
+
+    #[test]
+    fn preview_lists_selected_rules_for_benchmark_and_tailoring_profiles() {
+        let b = sample();
+        let base = compute_preview(&b, &[], "xccdf_example_profile_strict").unwrap();
+        assert_eq!(
+            base.selected_rules,
+            vec!["xccdf_example_rule_ssh_root".to_string()]
+        );
+        assert_eq!(base.total_rules, 1);
+
+        let mut mine = started().session.profile().clone();
+        mine.id = "p_mine".into();
+        mine.selects
+            .push(("xccdf_example_rule_ssh_root".into(), false));
+        let p = compute_preview(&b, std::slice::from_ref(&mine), "p_mine").unwrap();
+        assert!(
+            p.selected_rules.is_empty(),
+            "the tailoring deselects the rule"
+        );
+        assert!(compute_preview(&b, &[], "nope").is_err());
     }
 }

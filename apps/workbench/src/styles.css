@@ -89,3 +89,12 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .splitter::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s; }
 .splitter:hover::after, .splitter:focus-visible::after { background: var(--accent); }
 .label { min-width: 0; }
+
+.tailor-wrap { border-bottom: 1px solid var(--border); }
+.tailor-wrap .tailor-bar { border-bottom: 0; }
+.tailor-details { display: grid; gap: 8px; padding: 8px 12px 12px; background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.tailor-details label { display: grid; gap: 2px; }
+.tailor-details input, .tailor-details textarea { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+.sidebar-tools { display: grid; gap: 6px; padding: 8px; }
+.sidebar-tools select, .sidebar-tools input { width: 100%; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+.sidebar-tools .hint { color: var(--muted); font-size: 12px; }

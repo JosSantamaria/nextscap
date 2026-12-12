@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DocDto } from "./api";
-import { buildTree, expandableKeys, filterTree } from "./tree";
+import { buildTree, expandableKeys, filterTree, onlySelectedRules } from "./tree";
 import type { TailoringDto } from "./api";
 
 const doc: DocDto = {
@@ -126,5 +126,33 @@ describe("profiles", () => {
     const f = filterTree(buildTree(doc, tailoring), "my profile");
     expect(JSON.stringify(f)).toContain("p_mine");
     expect(JSON.stringify(f)).not.toContain("p_bad");
+  });
+});
+
+describe("onlySelectedRules", () => {
+  const tree = buildTree(doc);
+
+  it("keeps selected rules with their groups and drops the rest", () => {
+    const out = onlySelectedRules(tree, new Set(["r_deep"]));
+    const text = JSON.stringify(out);
+    expect(text).toContain("r_deep");
+    expect(text).toContain("g_inner");
+    expect(text).toContain("g_outer");
+    expect(text).not.toContain("r_top");
+  });
+
+  it("drops groups that end up empty and keeps profiles and values", () => {
+    const out = onlySelectedRules(tree, new Set(["r_top"]));
+    const text = JSON.stringify(out);
+    expect(text).not.toContain("g_outer");
+    expect(text).toContain("r_top");
+    expect(text).toContain('"p1"');
+    expect(text).toContain('"v1"');
+  });
+
+  it("returns no rules for an empty selection", () => {
+    const text = JSON.stringify(onlySelectedRules(tree, new Set()));
+    expect(text).not.toContain("r_deep");
+    expect(text).not.toContain("r_top");
   });
 });

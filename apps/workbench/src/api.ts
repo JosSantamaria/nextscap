@@ -215,3 +215,20 @@ export const tailorView = (): Promise<TailorView | null> => invoke<TailorView | 
 export function tailorEditProfile(componentId: string, profileId: string): Promise<TailorView> {
   return invoke<TailorView>("tailor_edit_profile", { componentId, profileId });
 }
+
+export interface PreviewDto {
+  selectedRules: string[];
+  totalRules: number;
+}
+
+/** Chooses which benchmark of a multi-benchmark DataStream is being worked on. */
+export const setActiveComponent = (componentId: string): Promise<void> =>
+  invoke<void>("set_active_component", { componentId });
+
+/** Rules selected by a profile (benchmark or loaded tailoring). */
+export const profilePreview = (componentId: string, profileId: string): Promise<PreviewDto> =>
+  invoke<PreviewDto>("profile_preview", { componentId, profileId });
+
+/** Removes a profile from the loaded tailoring. Null when no profiles remain. */
+export const tailoringDeleteProfile = (profileId: string): Promise<TailoringDto | null> =>
+  invoke<TailoringDto | null>("tailoring_delete_profile", { profileId });

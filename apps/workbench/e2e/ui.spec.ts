@@ -42,9 +42,22 @@ const doc = {
   ],
 };
 
+// Two benchmarks in one DataStream, to exercise the benchmark selector.
+const multiDoc = () => {
+  const comp = (id: string, title: string) => ({
+    ...doc.components[0]!,
+    id,
+    benchmark: { ...doc.components[0]!.benchmark!, id: `bench_${id}`, title },
+  });
+  return { ...doc, components: [comp("comp_a", "Benchmark A"), comp("comp_b", "Benchmark B")] };
+};
+
+const row = (page: import("@playwright/test").Page, text: string | RegExp) =>
+  page.locator(".tree .label", { hasText: text });
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(
-    ({ doc, source, tailoringInfo }) => {
+    ({ doc, multi, source, tailoringInfo }) => {
       const calls: unknown[] = [];
       let opens = 0;
       (window as unknown as { __calls: unknown[] }).__calls = calls;
@@ -55,11 +68,18 @@ test.beforeEach(async ({ page }) => {
           if (cmd === "open_document") {
             // First open loads the benchmark; later opens pick a tailoring file (as a real user did).
             opens += 1;
+            const useMulti = (window as unknown as { __multi?: boolean }).__multi;
             return opens === 1
-              ? { type: "document", doc }
+              ? { type: "document", doc: useMulti ? multi : doc }
               : { type: "tailoring", info: tailoringInfo };
           }
           if (cmd === "load_tailoring") return { type: "tailoring", info: tailoringInfo };
+          if (cmd === "set_active_component") return null;
+          if (cmd === "tailoring_delete_profile") return null;
+          if (cmd === "profile_preview") {
+            const pid = (args as unknown as { profileId: string }).profileId;
+            return { selectedRules: pid === "p_mine" ? [] : ["r_ssh"], totalRules: 1 };
+          }
           if (cmd === "get_source_range") {
             if (args.start === 100) throw "range out of bounds";
             return { text: source, truncated: false, totalBytes: source.length, startLine: 40 };
@@ -68,7 +88,7 @@ test.beforeEach(async ({ page }) => {
         },
       };
     },
-    { doc, source: SOURCE, tailoringInfo },
+    { doc, multi: multiDoc(), source: SOURCE, tailoringInfo },
   );
   await page.goto("/");
 });
@@ -102,7 +122,7 @@ test("filter narrows the tree and expands matches", async ({ page }) => {
   await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
   await page.getByLabel("Filter items").fill("root login");
   await expect(page.getByRole("button", { name: /Disable SSH root login/ })).toBeVisible();
-  await expect(page.getByText("Base profile")).toHaveCount(0);
+  await expect(row(page, "Base profile")).toHaveCount(0);
   await page.getByLabel("Filter items").fill("zzz");
   await expect(page.getByText("No matches.")).toBeVisible();
 });
@@ -133,14 +153,14 @@ test.describe("tailoring", () => {
   test.beforeEach(async ({ page }) => {
     // Fake backend: same contract as the Rust commands (validated ops, undo/redo, dirty tracking).
     await page.addInitScript(() => {
-      type St = { ruleSel: boolean; ruleOver: boolean; timeout: string };
+      type St = { ruleSel: boolean; ruleOver: boolean; timeout: string; title: string };
       const w = window as unknown as {
         __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> };
         __saved: number;
       };
       w.__saved = 0;
       const base = w.__TAURI_INTERNALS__.invoke;
-      let cur: St = { ruleSel: true, ruleOver: false, timeout: "5" };
+      let cur: St = { ruleSel: true, ruleOver: false, timeout: "5", title: "Base profile (customized)" };
       let saved: St = { ...cur };
       const undo: St[] = [];
       const redo: St[] = [];
@@ -148,7 +168,7 @@ test.describe("tailoring", () => {
       const view = () => ({
         profileId: "xccdf_t_profile_mine",
         extends: "p",
-        title: "Base profile (customized)",
+        title: cur.title,
         description: null,
         canUndo: undo.length > 0,
         canRedo: redo.length > 0,
@@ -162,7 +182,9 @@ test.describe("tailoring", () => {
         values: [{ id: "v_timeout", value: cur.timeout, overridden: cur.timeout !== "5" }],
       });
       w.__TAURI_INTERNALS__.invoke = async (cmd: string, args?: unknown) => {
-        const a = args as { op?: { kind: string; idref?: string; selected?: boolean; value?: string } };
+        const a = args as {
+          op?: { kind: string; idref?: string; selected?: boolean; value?: string; title?: string | null };
+        };
         switch (cmd) {
           case "tailor_start":
             active = true;
@@ -181,6 +203,8 @@ test.describe("tailoring", () => {
             } else if (op.kind === "clearSelection") {
               next.ruleSel = true;
               next.ruleOver = false;
+            } else if (op.kind === "setTitle") {
+              next.title = op.title ?? "";
             } else if (op.kind === "setValue") {
               if (Number.isNaN(Number(op.value))) throw "invalid value for 'v_timeout': expected a number";
               next.timeout = op.value ?? "";
@@ -299,20 +323,20 @@ test.describe("tailoring", () => {
 test.describe("tailoring file on top of the benchmark", () => {
   test("loading a tailoring keeps every benchmark profile and adds its own", async ({ page }) => {
     await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
-    await expect(page.getByText("Base profile (12)")).toBeVisible();
+    await expect(row(page, "Base profile (12)")).toBeVisible();
     await page.getByRole("button", { name: "Load tailoring…" }).click();
     await expect(page.getByRole("status").first()).toContainText("Loaded 1 profile(s) from mine.xml");
     await expect(page.getByText("Profiles (2)")).toBeVisible();
-    await expect(page.getByText("Base profile (12)")).toBeVisible();
-    await expect(page.getByText("My tailored profile (7) · tailoring")).toBeVisible();
+    await expect(row(page, "Base profile (12)")).toBeVisible();
+    await expect(row(page, "My tailored profile (7) · tailoring")).toBeVisible();
   });
 
   test("opening a tailoring through Open SCAP file does not replace the loaded benchmark", async ({ page }) => {
     await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
     await page.getByRole("button", { name: "Open SCAP file…" }).first().click(); // 2nd pick = tailoring
     await expect(page.getByText("demo-ds.xml · datastream")).toBeVisible();
-    await expect(page.getByText("Base profile (12)")).toBeVisible();
-    await expect(page.getByText("My tailored profile (7) · tailoring")).toBeVisible();
+    await expect(row(page, "Base profile (12)")).toBeVisible();
+    await expect(row(page, "My tailored profile (7) · tailoring")).toBeVisible();
   });
 
   test("a tailoring profile can be edited and a benchmark profile can be customized", async ({ page }) => {
@@ -372,5 +396,88 @@ test.describe("resizable sidebar", () => {
     await handle.focus();
     await page.keyboard.press("Home");
     expect(await width(page)).toBe(220);
+  });
+});
+
+test.describe("parity with SCAP Workbench", () => {
+  test("previewing a profile shows only its selected rules", async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    const combo = page.getByLabel("Preview selected rules of profile");
+    await combo.selectOption({ label: "Rules of: Base profile (12)" });
+    await expect(page.getByText("Showing 1 selected rule")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Disable SSH root login/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "Load tailoring…" }).click();
+    await combo.selectOption({ label: "Rules of: My tailored profile (7) · tailoring" });
+    await expect(page.getByText("Showing 0 selected rules")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Disable SSH root login/ })).toHaveCount(0);
+
+    await combo.selectOption({ label: "All items" });
+    await expect(page.getByText(/Showing \d+ selected/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Expand" }).first()).toBeVisible();
+  });
+
+  test("a profile can be removed from the loaded tailoring", async ({ page }) => {
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await page.getByRole("button", { name: "Load tailoring…" }).click();
+    await page.getByRole("button", { name: /My tailored profile/ }).click();
+    await page.getByRole("button", { name: "Remove from tailoring" }).click();
+    await expect(page.getByRole("status").first()).toContainText("Removed p_mine");
+    await expect(page.getByText("Profiles (1)")).toBeVisible();
+    await expect(row(page, "My tailored profile")).toHaveCount(0);
+    await expect(page.locator(".source-title")).toHaveText("XML source");
+  });
+
+  test("a DataStream with several benchmarks offers a selector", async ({ page }) => {
+    // single benchmark: no selector
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await expect(page.getByLabel("Benchmark", { exact: true })).toHaveCount(0);
+
+    await page.addInitScript(() => ((window as unknown as { __multi: boolean }).__multi = true));
+    await page.reload();
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    const sel = page.getByLabel("Benchmark", { exact: true });
+    await expect(sel).toBeVisible();
+    await sel.selectOption({ label: "Benchmark B" });
+    const calls = await page.evaluate(() => (window as unknown as { __calls: { cmd: string; args?: { componentId?: string } }[] }).__calls);
+    expect(calls.some((c) => c.cmd === "set_active_component" && c.args?.componentId === "comp_b")).toBe(true);
+  });
+});
+
+test.describe("profile details", () => {
+  test("title can be edited from the tailoring bar", async ({ page }) => {
+    // reuse the fake backend of the tailoring suite by starting a session through it
+    await page.addInitScript(() => {
+      const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> } };
+      const base = w.__TAURI_INTERNALS__.invoke;
+      let title = "Base profile (customized)";
+      let active = false;
+      const view = () => ({
+        profileId: "xccdf_t_profile_mine", extends: "p", title, description: null,
+        canUndo: false, canRedo: false, dirty: true, selectedCount: 1, totalRules: 1, overrides: 0,
+        notes: [], rules: [], groups: [], values: [],
+      });
+      w.__TAURI_INTERNALS__.invoke = async (cmd: string, args?: unknown) => {
+        if (cmd === "tailor_start") { active = true; return view(); }
+        if (cmd === "tailor_view") return active ? view() : null;
+        if (cmd === "tailor_apply") {
+          const op = (args as { op: { kind: string; title?: string | null } }).op;
+          if (op.kind === "setTitle") title = op.title ?? "";
+          return view();
+        }
+        return base(cmd, args);
+      };
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await page.getByRole("button", { name: "Customize profile…" }).click();
+    await page.getByRole("button", { name: "Start customizing" }).click();
+    const bar = page.getByRole("region", { name: "Tailoring" });
+    await bar.getByRole("button", { name: "Profile details" }).click();
+    const input = bar.getByLabel("Title");
+    await expect(input).toHaveValue("Base profile (customized)");
+    await input.fill("Hardened for cloud");
+    await input.blur();
+    await expect(bar.getByText("Hardened for cloud").first()).toBeVisible();
   });
 });

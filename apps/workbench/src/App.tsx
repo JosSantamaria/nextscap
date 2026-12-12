@@ -14,6 +14,8 @@ import {
   getSourceRange,
   loadTailoring,
   openDocument,
+  profilePreview,
+  setActiveComponent,
   startupDocument,
   tailorApply,
   tailorClose,
@@ -24,6 +26,7 @@ import {
   tailorStart,
   tailorUndo,
   tailorView,
+  tailoringDeleteProfile,
 } from "./api";
 import { Diagnostics } from "./Diagnostics";
 import { SourceView } from "./SourceView";
@@ -32,7 +35,7 @@ import { TailorBar } from "./TailorBar";
 import { TailorDetails } from "./TailorDetails";
 import { TailorStart } from "./TailorStart";
 import { type Tailoring, TreeView } from "./TreeView";
-import { type TreeNode, buildTree, expandableKeys, filterTree } from "./tree";
+import { type TreeNode, buildTree, expandableKeys, filterTree, onlySelectedRules } from "./tree";
 
 const SIDEBAR_DEFAULT = 340;
 const SIDEBAR_MIN = 220;
@@ -70,6 +73,9 @@ export function App() {
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   const [tailoringInfo, setTailoringInfo] = useState<TailoringDto | null>(null);
   const [startBase, setStartBase] = useState<string | undefined>(undefined);
+  const [activeId, setActiveId] = useState<string>("");
+  const [previewProfile, setPreviewProfile] = useState<string>("");
+  const [previewIds, setPreviewIds] = useState<Set<string> | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(initialSidebarWidth);
   const request = useRef(0);
 
@@ -83,12 +89,53 @@ export function App() {
   const sidebarMax = Math.max(SIDEBAR_MIN + 100, Math.floor(window.innerWidth * 0.7));
 
   const tree = useMemo(() => (doc ? buildTree(doc, tailoringInfo) : []), [doc, tailoringInfo]);
-  const filtered = useMemo(() => filterTree(tree, query), [tree, query]);
-  const effectiveExpanded = useMemo(
-    () => (query.trim() ? new Set(expandableKeys(filtered)) : expanded),
-    [query, filtered, expanded],
+  const benchComps = useMemo(() => doc?.components.filter((c) => c.benchmark) ?? [], [doc]);
+  const benchComp = useMemo(
+    () => benchComps.find((c) => c.id === activeId) ?? benchComps[0] ?? null,
+    [benchComps, activeId],
   );
-  const benchComp = useMemo(() => doc?.components.find((c) => c.benchmark) ?? null, [doc]);
+  const queried = useMemo(() => filterTree(tree, query), [tree, query]);
+  const filtered = useMemo(
+    () => (previewIds ? onlySelectedRules(queried, previewIds) : queried),
+    [queried, previewIds],
+  );
+  const effectiveExpanded = useMemo(
+    () => (query.trim() || previewIds ? new Set(expandableKeys(filtered)) : expanded),
+    [query, previewIds, filtered, expanded],
+  );
+  const profileOptions = useMemo(
+    () => [
+      ...(benchComp?.benchmark?.profiles ?? []).map((p) => ({
+        id: p.id,
+        label: `${p.title ?? p.id}${p.selectedRules === null ? "" : ` (${p.selectedRules})`}`,
+      })),
+      ...(tailoringInfo?.profiles ?? []).map((p) => ({
+        id: p.id,
+        label: `${p.title ?? p.id}${p.selectedRules === null ? "" : ` (${p.selectedRules})`} · tailoring`,
+      })),
+    ],
+    [benchComp, tailoringInfo],
+  );
+
+  // "Selected rules only" preview of a profile (like the Rules list of SCAP Workbench).
+  useEffect(() => {
+    if (!previewProfile || !benchComp) {
+      setPreviewIds(null);
+      return;
+    }
+    let cancelled = false;
+    profilePreview(benchComp.id, previewProfile)
+      .then((p) => !cancelled && setPreviewIds(new Set(p.selectedRules)))
+      .catch((e) => {
+        if (cancelled) return;
+        setPreviewIds(null);
+        setPreviewProfile("");
+        setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewProfile, benchComp, tailoringInfo]);
 
   const ruleMap = useMemo(() => new Map(tailor?.rules.map((r) => [r.id, r])), [tailor]);
   const groupMap = useMemo(() => new Map(tailor?.groups.map((g) => [g.id, g])), [tailor]);
@@ -123,6 +170,8 @@ export function App() {
 
   const applyDoc = useCallback((d: DocDto) => {
     setDoc(d);
+    setActiveId(d.components.find((c) => c.benchmark)?.id ?? "");
+    setPreviewProfile("");
     setTailor(null);
     setTailoringInfo(null);
     setShowStart(false);
@@ -270,6 +319,36 @@ export function App() {
     });
   }, [guarded]);
 
+  const onSwitchBenchmark = useCallback(
+    (id: string) => {
+      guarded(() => {
+        void setActiveComponent(id)
+          .then(() => {
+            setActiveId(id);
+            setTailoringInfo(null);
+            setTailor(null);
+            setPreviewProfile("");
+            setSelected(null);
+          })
+          .catch((e) => setError(String(e)));
+      });
+    },
+    [guarded],
+  );
+
+  const onDeleteProfile = useCallback((profileId: string) => {
+    void tailoringDeleteProfile(profileId)
+      .then((info) => {
+        setTailoringInfo(info);
+        setSelected(null);
+        setFragment(null);
+        setSourceTitle("");
+        setPreviewProfile((p) => (p === profileId ? "" : p));
+        setNotice(`Removed ${profileId} from the loaded tailoring (the file on disk is unchanged).`);
+      })
+      .catch((e) => setError(String(e)));
+  }, []);
+
   // Keyboard shortcuts while editing: Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z, Ctrl/Cmd+S.
   useEffect(() => {
     if (!tailor) return;
@@ -358,6 +437,7 @@ export function App() {
           onRedo={() => void run(() => tailorRedo())}
           onSave={() => void save()}
           onClose={closeTailoring}
+          onApply={applyOp}
         />
       )}
 
@@ -421,13 +501,47 @@ export function App() {
       ) : (
         <div className="body">
           <aside className="sidebar" style={{ width: sidebarWidth }}>
-            <input
-              type="search"
-              placeholder="Filter by id or title…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Filter items"
-            />
+            <div className="sidebar-tools">
+              {benchComps.length > 1 && (
+                <select
+                  value={benchComp?.id ?? ""}
+                  onChange={(e) => onSwitchBenchmark(e.target.value)}
+                  aria-label="Benchmark"
+                >
+                  {benchComps.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.benchmark?.title ?? c.id}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {profileOptions.length > 0 && (
+                <select
+                  value={previewProfile}
+                  onChange={(e) => setPreviewProfile(e.target.value)}
+                  aria-label="Preview selected rules of profile"
+                >
+                  <option value="">All items</option>
+                  {profileOptions.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      Rules of: {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="search"
+                placeholder="Filter by id or title…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Filter items"
+              />
+              {previewIds && (
+                <span className="hint" aria-live="polite">
+                  Showing {previewIds.size} selected rule{previewIds.size === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
             <div className="tree-scroll">
               {filtered.length === 0 ? (
                 <p className="muted pad">No matches.</p>
@@ -479,14 +593,22 @@ export function App() {
                   {!tailor && selected.kind === "profile" && selected.refId && (
                     <div className="tailor-controls">
                       {selected.origin === "tailoring" ? (
-                        <button
-                          onClick={() =>
-                            void run(() => tailorEditProfile(selected.componentId, selected.refId ?? ""))
-                          }
-                          disabled={busy}
-                        >
-                          Edit this profile
-                        </button>
+                        <>
+                          <button
+                            onClick={() =>
+                              void run(() => tailorEditProfile(selected.componentId, selected.refId ?? ""))
+                            }
+                            disabled={busy}
+                          >
+                            Edit this profile
+                          </button>
+                          <button
+                            onClick={() => onDeleteProfile(selected.refId ?? "")}
+                            disabled={busy}
+                          >
+                            Remove from tailoring
+                          </button>
+                        </>
                       ) : (
                         <button
                           onClick={() => {

@@ -29,6 +29,8 @@ pub(crate) struct Loaded {
     pub(crate) name: String,
     pub(crate) bytes: Vec<u8>,
     pub(crate) benchmarks: dto::Benchmarks,
+    /// Benchmark (component id) that tailoring and previews apply to.
+    pub(crate) active: String,
     /// Tailoring file loaded on top of the benchmark (its profiles are listed with the
     /// benchmark's own, as SCAP Workbench does).
     pub(crate) tailoring: Option<tailoring::TailoringLoaded>,
@@ -92,6 +94,10 @@ fn load_file(path: &Path, as_overlay: bool) -> Result<Opened, String> {
         Loaded {
             name: name.to_string(),
             bytes,
+            active: benchmarks
+                .first()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default(),
             benchmarks,
             tailoring: None,
         },
@@ -194,7 +200,7 @@ async fn load_into_state(
             let benchmark = inner
                 .loaded
                 .as_ref()
-                .and_then(|l| l.benchmarks.first())
+                .and_then(|l| l.benchmarks.iter().find(|(id, _)| *id == l.active))
                 .map(|(_, b)| std::sync::Arc::clone(b))
                 .ok_or("no benchmark loaded")?;
             t.check_against(&benchmark);
@@ -296,7 +302,10 @@ pub fn run() {
             tailoring::tailor_close,
             tailoring::tailor_save,
             tailoring::tailor_open,
-            tailoring::tailor_edit_profile
+            tailoring::tailor_edit_profile,
+            tailoring::set_active_component,
+            tailoring::profile_preview,
+            tailoring::tailoring_delete_profile
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

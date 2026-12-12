@@ -232,3 +232,21 @@ export function expandableKeys(nodes: TreeNode[]): string[] {
   nodes.forEach(walk);
   return out;
 }
+
+/**
+ * Keeps only the rules whose id is in `selected` (and the groups that still contain one).
+ * Profiles, values and components are left untouched.
+ */
+export function onlySelectedRules(nodes: TreeNode[], selected: Set<string>): TreeNode[] {
+  const walk = (n: TreeNode): TreeNode | null => {
+    if (n.kind === "rule") return n.refId !== null && selected.has(n.refId) ? n : null;
+    if (n.kind === "group") {
+      const kids = n.children.map(walk).filter((k): k is TreeNode => k !== null);
+      return kids.length > 0 ? { ...n, children: kids } : null;
+    }
+    if (n.children.length === 0) return n;
+    const kids = n.children.map(walk).filter((k): k is TreeNode => k !== null);
+    return { ...n, children: kids };
+  };
+  return nodes.map(walk).filter((n): n is TreeNode => n !== null);
+}

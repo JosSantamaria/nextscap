@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 jossantamaria
 
-import type { TailorView } from "./api";
+import { useEffect, useState } from "react";
+import type { Op, TailorView } from "./api";
 
 interface Props {
   view: TailorView;
@@ -10,11 +11,18 @@ interface Props {
   onRedo: () => void;
   onSave: () => void;
   onClose: () => void;
+  onApply: (op: Op) => void;
 }
 
-export function TailorBar({ view, busy, onUndo, onRedo, onSave, onClose }: Props) {
+export function TailorBar({ view, busy, onUndo, onRedo, onSave, onClose, onApply }: Props) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState(view.title ?? "");
+  const [desc, setDesc] = useState(view.description ?? "");
+  useEffect(() => setTitle(view.title ?? ""), [view.title]);
+  useEffect(() => setDesc(view.description ?? ""), [view.description]);
   return (
-    <div className="tailor-bar" role="region" aria-label="Tailoring">
+    <div className="tailor-wrap" role="region" aria-label="Tailoring">
+    <div className="tailor-bar">
       <strong title={view.profileId}>
         {view.title ?? view.profileId}
         {view.dirty && <span className="dirty" aria-label="unsaved changes"> ●</span>}
@@ -36,7 +44,35 @@ export function TailorBar({ view, busy, onUndo, onRedo, onSave, onClose }: Props
       <button className="primary" onClick={onSave} disabled={busy}>
         Save tailoring…
       </button>
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        Profile details
+      </button>
       <button onClick={onClose}>Close</button>
+    </div>
+    {open && (
+      <div className="tailor-details">
+        <label>
+          Title
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => title !== (view.title ?? "") && onApply({ kind: "setTitle", title: title || null })}
+          />
+        </label>
+        <label>
+          Description
+          <textarea
+            rows={3}
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            onBlur={() =>
+              desc !== (view.description ?? "") &&
+              onApply({ kind: "setDescription", description: desc || null })
+            }
+          />
+        </label>
+      </div>
+    )}
     </div>
   );
 }
