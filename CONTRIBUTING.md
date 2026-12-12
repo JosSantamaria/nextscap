@@ -27,7 +27,9 @@ New dependencies need justification in the pull request.
 - Rust: stable toolchain pinned in `rust-toolchain.toml`.
   `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
   `cargo deny check`.
+<!-- REUSE-IgnoreStart -->
 - Every source file starts with an SPDX header (`SPDX-License-Identifier: Apache-2.0`).
+<!-- REUSE-IgnoreEnd -->
 - Never turn a collection error or an unimplemented feature into `Pass`;
   use `Unknown` or `Error`.
 - No secrets, internal hostnames or personal data in code, fixtures or commits.

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/compliance-model", "crates/xml-hardened", "crates/scap-parser", "apps/cli"]
-exclude = ["fuzz"]
+exclude = ["fuzz", "apps/workbench/src-tauri"]
 
 [workspace.package]
 version = "0.0.1"

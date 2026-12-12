@@ -18,7 +18,7 @@ use std::fmt;
 use xml_hardened::roxmltree::Node;
 use xml_hardened::{Limits, XmlError};
 
-pub use diag::{Diagnostic, Diagnostics, MAX_DIAGNOSTICS, Severity, line_col};
+pub use diag::{Diagnostic, Diagnostics, LineIndex, MAX_DIAGNOSTICS, Severity, line_col};
 pub use model::*;
 
 /// Result of parsing: the typed value plus validation diagnostics.
