@@ -19,3 +19,5 @@ path = "src/main.rs"
 xml-hardened = { version = "0.0.1", path = "../../crates/xml-hardened" }
 scap-parser = { version = "0.0.1", path = "../../crates/scap-parser" }
 scap-tailor = { version = "0.0.1", path = "../../crates/scap-tailor" }
+scap-scan = { version = "0.0.1", path = "../../crates/scap-scan" }
+oval-engine = { version = "0.0.1", path = "../../crates/oval-engine" }

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::model::{Component, Criteria, Oval, Variable};
+use crate::model::{Component, Criteria, Oval, SetExpr, SetMember, Variable};
 use crate::system::SUPPORTED_KINDS;
 
 /// Functions of local variables that [`crate::Evaluator`] implements.
@@ -17,6 +17,7 @@ const SUPPORTED_FUNCTIONS: &[&str] = &[
     "substring",
     "regex_capture",
     "arithmetic",
+    "split",
 ];
 
 /// Result of the analysis of a set of definitions.
@@ -88,16 +89,8 @@ impl Walk<'_> {
         let entry = self.kinds.entry(t.kind.clone()).or_insert((0, supported));
         entry.0 += 1;
         let mut ok = supported;
-        if let Some(o) = t.object_ref.as_ref().and_then(|r| self.oval.objects.get(r)) {
-            if let Some(why) = &o.unsupported {
-                *self.blockers.entry(why.clone()).or_default() += 1;
-                ok = false;
-            }
-            for e in &o.entities {
-                if let Some(v) = &e.var_ref {
-                    ok &= self.variable(v, &mut HashSet::new());
-                }
-            }
+        if let Some(oid) = &t.object_ref {
+            ok &= self.object(oid, &mut HashSet::new());
         }
         for s in &t.state_refs {
             if let Some(st) = self.oval.states.get(s) {
@@ -106,6 +99,74 @@ impl Walk<'_> {
                         ok &= self.variable(v, &mut HashSet::new());
                     }
                 }
+            }
+        }
+        ok
+    }
+
+    /// Everything an object needs: its kind, variables, filters and set members.
+    fn object(&mut self, id: &str, seen: &mut HashSet<String>) -> bool {
+        if !seen.insert(id.to_string()) {
+            *self
+                .blockers
+                .entry("objects that refer to each other".into())
+                .or_default() += 1;
+            return false;
+        }
+        let Some(o) = self.oval.objects.get(id) else {
+            *self.blockers.entry("missing object".into()).or_default() += 1;
+            return false;
+        };
+        let mut ok = true;
+        if let Some(why) = &o.unsupported {
+            *self.blockers.entry(why.clone()).or_default() += 1;
+            ok = false;
+        }
+        if o.set.is_none() && !SUPPORTED_KINDS.contains(&o.kind.as_str()) {
+            *self
+                .blockers
+                .entry(format!("object type '{}'", o.kind))
+                .or_default() += 1;
+            ok = false;
+        }
+        for e in &o.entities {
+            if let Some(v) = &e.var_ref {
+                ok &= self.variable(v, &mut HashSet::new());
+            }
+        }
+        for f in &o.filters {
+            ok &= self.state(&f.state_ref);
+        }
+        if let Some(set) = &o.set {
+            ok &= self.set(set, seen);
+        }
+        seen.remove(id);
+        ok
+    }
+
+    fn set(&mut self, s: &SetExpr, seen: &mut HashSet<String>) -> bool {
+        let mut ok = true;
+        for m in &s.members {
+            ok &= match m {
+                SetMember::Object(id) => self.object(id, seen),
+                SetMember::Set(inner) => self.set(inner, seen),
+            };
+        }
+        for f in &s.filters {
+            ok &= self.state(&f.state_ref);
+        }
+        ok
+    }
+
+    fn state(&mut self, id: &str) -> bool {
+        let Some(st) = self.oval.states.get(id) else {
+            *self.blockers.entry("missing state".into()).or_default() += 1;
+            return false;
+        };
+        let mut ok = true;
+        for e in &st.entities {
+            if let Some(v) = &e.var_ref {
+                ok &= self.variable(v, &mut HashSet::new());
             }
         }
         ok
@@ -133,23 +194,7 @@ impl Walk<'_> {
             Component::Literal(_) => true,
             Component::Variable(v) => self.variable(v, seen),
             Component::ObjectComponent { object_ref, .. } => {
-                match self.oval.objects.get(object_ref) {
-                    Some(o)
-                        if o.unsupported.is_none()
-                            && SUPPORTED_KINDS.contains(&o.kind.as_str()) =>
-                    {
-                        true
-                    }
-                    Some(o) => {
-                        let why = o
-                            .unsupported
-                            .clone()
-                            .unwrap_or_else(|| format!("object type '{}'", o.kind));
-                        *self.blockers.entry(why).or_default() += 1;
-                        false
-                    }
-                    None => false,
-                }
+                self.object(object_ref, &mut HashSet::new())
             }
             Component::Function { name, args, .. } => {
                 let mut ok = true;

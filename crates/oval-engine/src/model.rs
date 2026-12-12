@@ -113,6 +113,46 @@ pub struct EntityDef {
     pub nil: bool,
 }
 
+/// A `<filter>`: keeps or drops collected items according to a state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Filter {
+    /// True for `include`, false for `exclude` (the default).
+    pub include: bool,
+    /// State the items are matched against.
+    pub state_ref: String,
+}
+
+/// Operator of a `<set>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetOperator {
+    /// Items found in every member.
+    Intersection,
+    /// Items of the first member that are not in the second.
+    Complement,
+    /// Items found in any member.
+    Union,
+}
+
+/// A member of a `<set>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetMember {
+    /// Another object.
+    Object(String),
+    /// A nested set.
+    Set(Box<SetExpr>),
+}
+
+/// A `<set>` combining the items of other objects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetExpr {
+    /// How the members combine.
+    pub operator: SetOperator,
+    /// Members.
+    pub members: Vec<SetMember>,
+    /// Filters applied to the members' items before combining.
+    pub filters: Vec<Filter>,
+}
+
 /// A parsed object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
@@ -124,8 +164,12 @@ pub struct Object {
     pub entities: Vec<EntityDef>,
     /// `<behaviors>` attributes.
     pub behaviors: Vec<(String, String)>,
-    /// Set when the object uses a feature the engine does not support (e.g. `<set>`).
+    /// Set when the object uses a feature the engine does not support.
     pub unsupported: Option<String>,
+    /// Filters applied to the collected items.
+    pub filters: Vec<Filter>,
+    /// Set when the object is defined as a `<set>` of other objects.
+    pub set: Option<SetExpr>,
 }
 
 /// A parsed state.

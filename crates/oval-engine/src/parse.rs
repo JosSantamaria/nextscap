@@ -8,8 +8,8 @@
 use xml_hardened::roxmltree::Node;
 
 use crate::model::{
-    Check, Component, Criteria, Datatype, Definition, EntityDef, Existence, Object, Operation,
-    Operator, Oval, State, Test, Variable,
+    Check, Component, Criteria, Datatype, Definition, EntityDef, Existence, Filter, Object,
+    Operation, Operator, Oval, SetExpr, SetMember, SetOperator, State, Test, Variable,
 };
 
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
@@ -107,6 +107,44 @@ fn strip<'a>(s: &'a str, suffix: &str) -> &'a str {
     s.strip_suffix(suffix).unwrap_or(s)
 }
 
+/// Deepest nesting of `<set>`s.
+const MAX_SET_DEPTH: usize = 16;
+
+fn parse_filter(n: Node<'_, '_>) -> Option<Filter> {
+    Some(Filter {
+        include: n.attribute("action") == Some("include"),
+        state_ref: n.text()?.trim().to_string(),
+    })
+}
+
+fn parse_set(n: Node<'_, '_>, depth: usize) -> Option<SetExpr> {
+    if depth > MAX_SET_DEPTH {
+        return None;
+    }
+    let mut set = SetExpr {
+        operator: match n.attribute("set_operator") {
+            Some("INTERSECTION") => SetOperator::Intersection,
+            Some("COMPLEMENT") => SetOperator::Complement,
+            _ => SetOperator::Union,
+        },
+        members: Vec::new(),
+        filters: Vec::new(),
+    };
+    for c in elements(n) {
+        match name(c) {
+            "object_reference" => set
+                .members
+                .push(SetMember::Object(c.text()?.trim().to_string())),
+            "set" => set
+                .members
+                .push(SetMember::Set(Box::new(parse_set(c, depth + 1)?))),
+            "filter" => set.filters.extend(parse_filter(c)),
+            _ => {}
+        }
+    }
+    Some(set)
+}
+
 fn parse_object(n: Node<'_, '_>) -> Option<Object> {
     let id = attr(n, "id")?;
     let mut o = Object {
@@ -115,6 +153,8 @@ fn parse_object(n: Node<'_, '_>) -> Option<Object> {
         entities: Vec::new(),
         behaviors: Vec::new(),
         unsupported: None,
+        filters: Vec::new(),
+        set: None,
     };
     for c in elements(n) {
         match name(c) {
@@ -124,8 +164,14 @@ fn parse_object(n: Node<'_, '_>) -> Option<Object> {
                     .map(|a| (a.name().to_string(), a.value().to_string()))
                     .collect();
             }
-            "set" => o.unsupported = Some("object uses <set>".to_string()),
-            "filter" => o.unsupported = Some("object uses <filter>".to_string()),
+            "set" => match parse_set(c, 0) {
+                Some(set) => o.set = Some(set),
+                None => {
+                    o.unsupported =
+                        Some("object has a malformed or too deeply nested <set>".to_string())
+                }
+            },
+            "filter" => o.filters.extend(parse_filter(c)),
             "notes" | "comment" => {}
             _ => o.entities.push(entity(c)),
         }

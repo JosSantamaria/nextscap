@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 jossantamaria -->
+<ds:data-stream-collection xmlns:ds="http://scap.nist.gov/schema/scap/source/1.2"
+    xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:cat="urn:oasis:names:tc:entity:xmlns:xml:catalog"
+    xmlns:x="http://checklists.nist.gov/xccdf/1.2"
+    xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5"
+    xmlns:ind="http://oval.mitre.org/XMLSchema/oval-definitions-5#independent"
+    xmlns:linux="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux" id="c">
+  <ds:data-stream id="s" scap-version="1.3" use-case="OTHER">
+    <ds:checklists><ds:component-ref id="r_x" xlink:href="#c_x">
+      <cat:catalog><cat:uri name="oval.xml" uri="#r_o"/></cat:catalog></ds:component-ref></ds:checklists>
+    <ds:checks><ds:component-ref id="r_o" xlink:href="#c_o"/></ds:checks>
+  </ds:data-stream>
+  <ds:component id="c_x">
+    <x:Benchmark id="b">
+      <x:status>draft</x:status><x:title>B</x:title><x:version>1</x:version>
+      <x:Profile id="p"><x:title>P</x:title>
+        <x:select idref="r_ssh" selected="true"/><x:select idref="r_tmout" selected="true"/>
+        <x:select idref="r_manual" selected="true"/><x:select idref="r_sce" selected="true"/>
+        <x:select idref="r_missing" selected="true"/><x:select idref="r_unsup" selected="true"/>
+        <x:set-value idref="v_tmout">600</x:set-value>
+      </x:Profile>
+      <x:Value id="v_tmout" type="number"><x:value>900</x:value></x:Value>
+      <x:Rule id="r_ssh" selected="false" severity="high"><x:title>No root login</x:title>
+        <x:check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+          <x:check-content-ref href="oval.xml" name="def_ssh"/></x:check></x:Rule>
+      <x:Rule id="r_tmout" selected="false"><x:title>Idle timeout</x:title>
+        <x:check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+          <x:check-export value-id="v_tmout" export-name="var_tmout"/>
+          <x:check-content-ref href="oval.xml" name="def_tmout"/></x:check></x:Rule>
+      <x:Rule id="r_manual" selected="false"><x:title>Read the policy</x:title></x:Rule>
+      <x:Rule id="r_sce" selected="false">
+        <x:check system="http://open-scap.org/page/SCE"><x:check-content-ref href="x.sh"/></x:check></x:Rule>
+      <x:Rule id="r_missing" selected="false">
+        <x:check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+          <x:check-content-ref href="gone.xml" name="def_x"/></x:check></x:Rule>
+      <x:Rule id="r_unsup" selected="false">
+        <x:check system="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+          <x:check-content-ref href="oval.xml" name="def_unsup"/></x:check></x:Rule>
+      <x:Rule id="r_off" selected="false"><x:title>Not selected</x:title></x:Rule>
+    </x:Benchmark>
+  </ds:component>
+  <ds:component id="c_o">
+    <oval_definitions>
+      <generator><schema_version>5.11</schema_version></generator>
+      <definitions>
+        <definition id="def_ssh" class="compliance"><criteria><criterion test_ref="t_ssh"/></criteria></definition>
+        <definition id="def_tmout" class="compliance"><criteria><criterion test_ref="t_tmout"/></criteria></definition>
+        <definition id="def_unsup" class="compliance"><criteria><criterion test_ref="t_unsup"/></criteria></definition>
+      </definitions>
+      <tests>
+        <ind:textfilecontent54_test id="t_ssh" check="all" check_existence="all_exist" version="1">
+          <ind:object object_ref="o_ssh"/><ind:state state_ref="s_ssh"/></ind:textfilecontent54_test>
+        <ind:textfilecontent54_test id="t_tmout" check="all" check_existence="all_exist" version="1">
+          <ind:object object_ref="o_tmout"/><ind:state state_ref="s_tmout"/></ind:textfilecontent54_test>
+        <linux:partition_test id="t_unsup" check="all" check_existence="any_exist" version="1">
+          <linux:object object_ref="o_unsup"/></linux:partition_test>
+      </tests>
+      <objects>
+        <ind:textfilecontent54_object id="o_ssh" version="1"><ind:filepath>/etc/ssh/sshd_config</ind:filepath>
+          <ind:pattern operation="pattern match">^PermitRootLogin\s+(\S+)</ind:pattern><ind:instance datatype="int">1</ind:instance></ind:textfilecontent54_object>
+        <ind:textfilecontent54_object id="o_tmout" version="1"><ind:filepath>/etc/profile</ind:filepath>
+          <ind:pattern operation="pattern match">^TMOUT=(\d+)</ind:pattern><ind:instance datatype="int">1</ind:instance></ind:textfilecontent54_object>
+        <linux:partition_object id="o_unsup" version="1"><linux:mount_point>/tmp</linux:mount_point></linux:partition_object>
+      </objects>
+      <states>
+        <ind:textfilecontent54_state id="s_ssh" version="1"><ind:subexpression>no</ind:subexpression></ind:textfilecontent54_state>
+        <ind:textfilecontent54_state id="s_tmout" version="1"><ind:subexpression datatype="int" operation="less than or equal" var_ref="var_tmout"/></ind:textfilecontent54_state>
+      </states>
+      <variables><external_variable id="var_tmout" datatype="int" version="1"/></variables>
+    </oval_definitions>
+  </ds:component>
+</ds:data-stream-collection>

@@ -25,6 +25,11 @@ USAGE:
                                   against that benchmark
     nextscap list <file> profiles|rules|values [--profile ID] [--tailoring FILE]
                                   List benchmark items (rules show the effective state under a profile)
+    nextscap scan <file> [--profile ID] [--tailoring FILE] [--root DIR] [--results FILE] [--quiet] [--force]
+                                  Evaluate the selected rules on this machine (or a directory tree
+                                  given with --root). Exit 2 when a rule fails or is undetermined
+    nextscap oval-coverage <file> [--profile ID] [--tailoring FILE]
+                                  Report how much of the profile's OVAL this version can evaluate
     nextscap tailor <file> --out <tailoring.xml> [--profile ID] [--id ID] [--title T]
                     [--select RULE] [--deselect RULE] [--set VALUE=X] [--severity RULE=LEVEL] [--force]
                                   Create an XCCDF Tailoring file customizing a profile
@@ -54,6 +59,8 @@ fn main() -> ExitCode {
         ["validate", path] => run_validate(path, None),
         ["validate", path, "--benchmark", bench] => run_validate(path, Some(bench)),
         ["list", rest @ ..] => cmds::list(rest),
+        ["scan", rest @ ..] => cmds::scan(rest),
+        ["oval-coverage", rest @ ..] => cmds::oval_coverage(rest),
         ["tailor", rest @ ..] => cmds::tailor(rest),
         _ => {
             eprint!("{USAGE}");

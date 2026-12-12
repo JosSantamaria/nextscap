@@ -279,15 +279,18 @@ fn unsupported_things_are_unknown_and_failures_are_errors_never_true() {
     assert_eq!(out.result, OvalResult::Unknown);
     assert!(out.messages[0].contains("systemdunitproperty"));
 
-    // <set> objects
+    // a <set> that contains an object of an unsupported kind
     let o = doc(
         r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
            <tests><ind:textfilecontent54_test id="t" check="all" check_existence="any_exist" version="1"><ind:object object_ref="o"/></ind:textfilecontent54_test></tests>
-           <objects><ind:textfilecontent54_object id="o" version="1"><set><object_reference>x</object_reference></set></ind:textfilecontent54_object></objects>"#,
+           <objects>
+             <linux:partition_object id="p" version="1"><linux:mount_point>/tmp</linux:mount_point></linux:partition_object>
+             <ind:textfilecontent54_object id="o" version="1"><set><object_reference>p</object_reference></set></ind:textfilecontent54_object>
+           </objects>"#,
     );
     let out = run(&o, &local(&root("set")), HashMap::new(), "d");
     assert_eq!(out.result, OvalResult::Unknown);
-    assert!(out.messages[0].contains("<set>"));
+    assert!(out.messages[0].contains("partition"));
 
     // PCRE-only pattern
     let o = doc(
@@ -511,11 +514,12 @@ fn coverage_counts_supported_and_blocked_definitions() {
              <ind:textfilecontent54_object id="o3" version="1"><set><object_reference>o1</object_reference></set></ind:textfilecontent54_object>
            </objects>"#);
     let c = coverage(&o, None);
-    assert_eq!((c.definitions, c.supported_definitions), (3, 1));
-    assert!((c.ratio() - 1.0 / 3.0).abs() < 1e-9);
+    // a set of supported objects is supported; only the partition test blocks
+    assert_eq!((c.definitions, c.supported_definitions), (3, 2));
+    assert!((c.ratio() - 2.0 / 3.0).abs() < 1e-9);
     assert_eq!(c.kinds["partition"], (1, false));
     assert_eq!(c.kinds["textfilecontent54"], (3, true));
-    assert_eq!(c.blockers["object uses <set>"], 1);
+    assert_eq!(c.blockers["object type 'partition'"], 1);
     let only = coverage(&o, Some(&["ok".to_string(), "nope".to_string()]));
     assert_eq!((only.definitions, only.supported_definitions), (1, 1));
 }
@@ -524,4 +528,172 @@ fn coverage_counts_supported_and_blocked_definitions() {
 fn hostile_xml_is_rejected_before_parsing_oval() {
     let evil = r#"<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5">&e;</oval_definitions>"#;
     assert!(parse_oval_bytes(evil.as_bytes(), &Limits::default()).is_err());
+}
+
+/// Two files, each with a different setting; objects select files by name.
+fn set_doc(set_xml: &str, extra_objects: &str) -> Oval {
+    doc(&format!(
+        r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
+           <tests><unix:file_test id="t" check="all" check_existence="any_exist" version="1">
+             <unix:object object_ref="result"/></unix:file_test></tests>
+           <objects>
+             <unix:file_object id="a" version="1"><unix:path>/d</unix:path><unix:filename operation="pattern match">^(a|b)\.conf$</unix:filename></unix:file_object>
+             <unix:file_object id="b" version="1"><unix:path>/d</unix:path><unix:filename operation="pattern match">^(b|c)\.conf$</unix:filename></unix:file_object>
+             {extra_objects}
+             <unix:file_object id="result" version="1">{set_xml}</unix:file_object>
+           </objects>"#
+    ))
+}
+
+/// Names of the items an object collects, through the test's own machinery.
+fn collected(oval: &Oval, r: &std::path::Path) -> Vec<String> {
+    // For each candidate name, ask the engine whether some collected item has that name.
+    let sys = local(r);
+    let mut names = Vec::new();
+    for n in ["a.conf", "b.conf", "c.conf"] {
+        let xml = oval_state_for(n);
+        let o2 = merge_state(oval, &xml, n);
+        let out = Evaluator::new(&o2, &sys, HashMap::new()).evaluate_definition("d_n");
+        if out.result == OvalResult::True {
+            names.push(n.to_string());
+        }
+    }
+    names
+}
+
+fn oval_state_for(n: &str) -> String {
+    format!(
+        r#"<states><unix:file_state id="s_n" version="1"><unix:filename>{n}</unix:filename></unix:file_state></states>"#
+    )
+}
+
+/// Adds a definition `d_n` that is true when some collected item is named like the state.
+fn merge_state(base: &Oval, states_xml: &str, _n: &str) -> Oval {
+    let extra = doc(&format!(
+        r#"<definitions><definition id="d_n" class="compliance"><criteria><criterion test_ref="t_n"/></criteria></definition></definitions>
+           <tests><unix:file_test id="t_n" check="all" check_existence="at_least_one_exists" state_operator="AND" version="1">
+             <unix:object object_ref="result"/><unix:state state_ref="s_n"/></unix:file_test></tests>{states_xml}"#
+    ));
+    // `check="at least one"` semantics: one item named n must exist; reuse the same objects.
+    let mut merged = base.clone();
+    merged.definitions.extend(extra.definitions);
+    let mut t = extra.tests.into_values().next().unwrap();
+    t.check = Check::AtLeastOne;
+    merged.tests.insert(t.id.clone(), t);
+    merged.states.extend(extra.states);
+    merged
+}
+
+#[cfg(unix)]
+#[test]
+fn sets_combine_the_items_of_other_objects() {
+    let r = root("sets");
+    for f in ["a.conf", "b.conf", "c.conf"] {
+        write(&r, &format!("d/{f}"), "x");
+    }
+    let member = |id: &str| format!("<object_reference>{id}</object_reference>");
+    let union = set_doc(
+        &format!(
+            r#"<set set_operator="UNION">{}{}</set>"#,
+            member("a"),
+            member("b")
+        ),
+        "",
+    );
+    assert_eq!(collected(&union, &r), ["a.conf", "b.conf", "c.conf"]);
+    let inter = set_doc(
+        &format!(
+            r#"<set set_operator="INTERSECTION">{}{}</set>"#,
+            member("a"),
+            member("b")
+        ),
+        "",
+    );
+    assert_eq!(collected(&inter, &r), ["b.conf"]);
+    let comp = set_doc(
+        &format!(
+            r#"<set set_operator="COMPLEMENT">{}{}</set>"#,
+            member("a"),
+            member("b")
+        ),
+        "",
+    );
+    assert_eq!(collected(&comp, &r), ["a.conf"]);
+    let nested = set_doc(
+        &format!(
+            r#"<set set_operator="COMPLEMENT"><set set_operator="UNION">{}{}</set>{}</set>"#,
+            member("a"),
+            member("b"),
+            member("a")
+        ),
+        "",
+    );
+    // (a|b|c) minus (a|b) leaves only c
+    assert_eq!(collected(&nested, &r), ["c.conf"]);
+    let _ = fs::remove_dir_all(r);
+}
+
+#[cfg(unix)]
+#[test]
+fn filters_include_or_exclude_items_by_state() {
+    let r = root("filters");
+    for f in ["a.conf", "b.conf", "c.conf"] {
+        write(&r, &format!("d/{f}"), "x");
+    }
+    let make = |action: &str| {
+        let o = doc(&format!(
+            r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
+               <tests><unix:file_test id="t" check="all" check_existence="any_exist" version="1"><unix:object object_ref="result"/></unix:file_test></tests>
+               <objects><unix:file_object id="result" version="1"><unix:path>/d</unix:path>
+                 <unix:filename operation="pattern match">\.conf$</unix:filename>
+                 <filter action="{action}">s_b</filter></unix:file_object></objects>
+               <states><unix:file_state id="s_b" version="1"><unix:filename>b.conf</unix:filename></unix:file_state></states>"#
+        ));
+        collected(&o, &r)
+    };
+    assert_eq!(make("include"), ["b.conf"]);
+    assert_eq!(make("exclude"), ["a.conf", "c.conf"]);
+    let _ = fs::remove_dir_all(r);
+}
+
+#[test]
+fn sets_that_refer_to_themselves_are_errors_not_hangs() {
+    let o = doc(
+        r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
+           <tests><unix:file_test id="t" check="all" check_existence="any_exist" version="1"><unix:object object_ref="x"/></unix:file_test></tests>
+           <objects>
+             <unix:file_object id="x" version="1"><set><object_reference>y</object_reference></set></unix:file_object>
+             <unix:file_object id="y" version="1"><set><object_reference>x</object_reference></set></unix:file_object>
+           </objects>"#,
+    );
+    let out = run(&o, &local(&root("setloop")), HashMap::new(), "d");
+    assert_eq!(out.result, OvalResult::Error);
+    assert!(out.messages[0].contains("itself") || out.messages[0].contains("nested"));
+    assert_eq!(coverage(&o, None).supported_definitions, 0);
+}
+
+#[test]
+fn split_breaks_values_apart() {
+    let o = doc(
+        r#"<definitions><definition id="d" class="compliance"><criteria><criterion test_ref="t"/></criteria></definition></definitions>
+           <tests><ind:textfilecontent54_test id="t" check="all" check_existence="at_least_one_exists" version="1">
+             <ind:object object_ref="o"/></ind:textfilecontent54_test></tests>
+           <objects><ind:textfilecontent54_object id="o" version="1"><ind:filepath>/f</ind:filepath>
+             <ind:pattern operation="pattern match" var_ref="pat"/><ind:instance datatype="int">1</ind:instance></ind:textfilecontent54_object></objects>
+           <variables><local_variable id="pat" datatype="string" version="1">
+             <split delimiter=","><literal_component>^nodev,nosuid$</literal_component></split></local_variable></variables>"#,
+    );
+    let r = root("split");
+    write(&r, "f", "nosuid\n");
+    assert_eq!(
+        run(&o, &local(&r), HashMap::new(), "d").result,
+        OvalResult::True,
+        "any of the split values matches"
+    );
+    write(&r, "f", "noexec\n");
+    assert_eq!(
+        run(&o, &local(&r), HashMap::new(), "d").result,
+        OvalResult::False
+    );
+    let _ = fs::remove_dir_all(r);
 }

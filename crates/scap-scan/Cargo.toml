@@ -1,0 +1,18 @@
+[package]
+name = "scap-scan"
+description = "Run an XCCDF profile: evaluate each selected rule's OVAL check and report results"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+scap-parser = { version = "0.0.1", path = "../scap-parser" }
+scap-tailor = { version = "0.0.1", path = "../scap-tailor" }
+oval-engine = { version = "0.0.1", path = "../oval-engine" }
+xml-hardened = { version = "0.0.1", path = "../xml-hardened" }

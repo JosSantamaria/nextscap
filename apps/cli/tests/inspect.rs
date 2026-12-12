@@ -274,3 +274,126 @@ fn validate_benchmark_flags_a_tampered_tailoring() {
             .contains("TAILOR-UNKNOWN-IDREF")
     );
 }
+
+const SCAN_DS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../content/samples/scan-datastream.xml"
+);
+
+fn fixture_root(name: &str, sshd: &str, profile: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("nextscap-scan-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("etc/ssh")).unwrap();
+    std::fs::write(root.join("etc/ssh/sshd_config"), sshd).unwrap();
+    std::fs::write(root.join("etc/profile"), profile).unwrap();
+    root
+}
+
+#[test]
+fn scan_reports_pass_fail_and_what_it_could_not_check() {
+    let root = fixture_root("ok", "PermitRootLogin no\n", "TMOUT=300\n");
+    let out = bin()
+        .args([
+            "scan",
+            SCAN_DS,
+            "--profile",
+            "p",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    // 2 pass, but the rule with a missing OVAL file errors and the unsupported probe is unknown
+    assert_eq!(out.status.code(), Some(2), "{s}");
+    assert!(s.contains("PASS\tr_ssh"));
+    assert!(s.contains("PASS\tr_tmout"));
+    assert!(s.contains("NOTCHECKED\tr_manual"));
+    assert!(s.contains("NOTCHECKED\tr_sce"));
+    assert!(s.contains("ERROR\tr_missing"));
+    assert!(s.contains("UNKNOWN\tr_unsup"));
+    assert!(s.contains("pass: 2"));
+    assert!(s.contains("score: 50.00"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn scan_fails_when_a_setting_is_wrong_and_writes_results_without_overwriting() {
+    let root = fixture_root("bad", "PermitRootLogin yes\n", "TMOUT=300\n");
+    let res = std::env::temp_dir().join(format!("nextscap-results-{}.xml", std::process::id()));
+    std::fs::remove_file(&res).ok();
+    let args = [
+        "scan",
+        SCAN_DS,
+        "--profile",
+        "p",
+        "--quiet",
+        "--root",
+        root.to_str().unwrap(),
+        "--results",
+        res.to_str().unwrap(),
+    ];
+    let out = bin().args(args).output().unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(s.contains("FAIL\tr_ssh"));
+    assert!(!s.contains("PASS\tr_tmout"), "--quiet hides passes");
+    let xml = std::fs::read_to_string(&res).unwrap();
+    assert!(xml.contains("<result>fail</result>"));
+    assert!(xml.contains("<profile idref=\"p\"/>"));
+
+    // the validator reads our own results file
+    let v = bin()
+        .args(["validate", res.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stdout));
+
+    // a second run must not clobber the results
+    let again = bin().args(args).output().unwrap();
+    assert_eq!(again.status.code(), Some(1));
+    assert!(
+        String::from_utf8(again.stderr)
+            .unwrap()
+            .contains("already exists")
+    );
+    std::fs::remove_file(&res).ok();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn scan_and_coverage_reject_bad_input() {
+    assert_eq!(
+        bin().args(["scan"]).output().unwrap().status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        bin()
+            .args(["scan", SCAN_DS, "--bogus"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+    let r = bin()
+        .args(["scan", SCAN_DS, "--profile", "nope"])
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(1));
+    assert!(
+        String::from_utf8(r.stderr)
+            .unwrap()
+            .contains("unknown profile")
+    );
+
+    let cov = bin()
+        .args(["oval-coverage", SCAN_DS, "--profile", "p"])
+        .output()
+        .unwrap();
+    let s = String::from_utf8(cov.stdout).unwrap();
+    assert!(cov.status.success());
+    assert!(s.contains("rules selected: 6"));
+    assert!(s.contains("partition"));
+    assert!(s.contains("not implemented"));
+}

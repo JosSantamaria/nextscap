@@ -30,3 +30,11 @@ tree never reaches the core. Additions there, with the reason std is not enough:
 | `serde_json` | Already pulled in by Tauri; used for settings and the release metadata. |
 
 Network use is off until the user turns it on, and only the hosts in `content.rs` are reachable.
+
+## Core addition: `regex` (oval-engine)
+
+OVAL tests match files with regular expressions (`textfilecontent54`, `pattern match`). The `regex`
+crate is the standard Rust engine: it runs in time linear in the input, so a hostile pattern in
+untrusted content cannot cause catastrophic backtracking, and it has no `unsafe`-free alternative worth
+writing ourselves. Default features are off (only `std`, `unicode`, `perf`). PCRE-only syntax
+(lookaround, backreferences) is not supported and is reported as an error, never guessed.

@@ -11,7 +11,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::model::{
-    Check, Component, Criteria, EntityDef, Existence, Object, Operator, Oval, State, Test, Variable,
+    Check, Component, Criteria, EntityDef, Existence, Filter, Object, Operator, Oval, SetExpr,
+    SetMember, SetOperator, State, Test, Variable,
 };
 use crate::system::{Item, ProbeError, ResolvedEntity, ResolvedObject, System};
 use crate::value::{RegexCache, compare};
@@ -348,6 +349,16 @@ impl<'a> Evaluator<'a> {
                             .filter(|v| seen.insert(v.clone()))
                             .collect())
                     }
+                    "split" => {
+                        let delim = attr("delimiter")
+                            .filter(|d| !d.is_empty())
+                            .ok_or("split needs a delimiter")?;
+                        Ok(vals
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|v| v.split(delim).map(str::to_string).collect::<Vec<_>>())
+                            .collect())
+                    }
                     "escape_regex" => Ok(vals
                         .into_iter()
                         .flatten()
@@ -436,36 +447,113 @@ impl<'a> Evaluator<'a> {
 
     // ── objects ────────────────────────────────────────────────────────────
 
-    /// Collects the items of an object (all variable combinations).
+    /// Collects the items of an object (all variable combinations, sets and filters applied).
     fn collect(&self, object_ref: &str, depth: usize) -> Result<Vec<Item>, ProbeFail> {
+        if depth > MAX_DEPTH {
+            return Err(ProbeFail::error(format!(
+                "object {object_ref} refers to itself or is nested too deeply"
+            )));
+        }
         let obj = self.oval.objects.get(object_ref).ok_or_else(|| {
             ProbeFail::error(format!("object {object_ref} is not in the OVAL document"))
         })?;
         if let Some(why) = &obj.unsupported {
             return Err(ProbeFail::unknown(format!("object {object_ref}: {why}")));
         }
-        if obj.kind == "variable" {
-            return self.variable_object(obj, depth);
-        }
-        let mut items = Vec::new();
-        for resolved in self.expand(obj, depth)? {
-            match self.system.collect(&resolved) {
-                Ok(found) => items.extend(found),
-                Err(ProbeError::Unsupported(w)) => {
-                    return Err(ProbeFail::unknown(format!(
-                        "object {object_ref} ({}): {w}",
-                        obj.kind
-                    )));
+        let items = if let Some(set) = &obj.set {
+            self.eval_set(set, depth)?
+        } else if obj.kind == "variable" {
+            self.variable_object(obj, depth)?
+        } else {
+            let mut items = Vec::new();
+            for resolved in self.expand(obj, depth)? {
+                match self.system.collect(&resolved) {
+                    Ok(found) => items.extend(found),
+                    Err(ProbeError::Unsupported(w)) => {
+                        return Err(ProbeFail::unknown(format!(
+                            "object {object_ref} ({}): {w}",
+                            obj.kind
+                        )));
+                    }
+                    Err(ProbeError::Failed(w)) => {
+                        return Err(ProbeFail::error(format!(
+                            "object {object_ref} ({}): {w}",
+                            obj.kind
+                        )));
+                    }
                 }
-                Err(ProbeError::Failed(w)) => {
-                    return Err(ProbeFail::error(format!(
-                        "object {object_ref} ({}): {w}",
-                        obj.kind
-                    )));
+            }
+            items
+        };
+        self.apply_filters(items, &obj.filters)
+    }
+
+    /// Keeps (`include`) or drops (`exclude`) the items that match each filter's state.
+    fn apply_filters(&self, items: Vec<Item>, filters: &[Filter]) -> Result<Vec<Item>, ProbeFail> {
+        let mut items = items;
+        for f in filters {
+            let state = self.oval.states.get(&f.state_ref).ok_or_else(|| {
+                ProbeFail::error(format!(
+                    "filter state {} is not in the OVAL document",
+                    f.state_ref
+                ))
+            })?;
+            let mut sink = Msgs::new();
+            items.retain(|i| {
+                let matches =
+                    i.exists && self.item_matches_state(i, state, &mut sink) == OvalResult::True;
+                matches == f.include
+            });
+        }
+        Ok(items)
+    }
+
+    /// `<set>`: union, intersection or complement of the items of other objects.
+    fn eval_set(&self, set: &SetExpr, depth: usize) -> Result<Vec<Item>, ProbeFail> {
+        let mut lists: Vec<Vec<Item>> = Vec::new();
+        for m in &set.members {
+            let items = match m {
+                SetMember::Object(id) => self.collect(id, depth + 1)?,
+                SetMember::Set(s) => self.eval_set(s, depth + 1)?,
+            };
+            let items = self.apply_filters(items, &set.filters)?;
+            lists.push(items.into_iter().filter(|i| i.exists).collect());
+        }
+        let key = |i: &Item| format!("{:?}", i.fields);
+        let in_list = |l: &[Item], i: &Item| {
+            let k = key(i);
+            l.iter().any(|x| key(x) == k)
+        };
+        let mut out: Vec<Item> = Vec::new();
+        match set.operator {
+            SetOperator::Union => {
+                let mut seen = HashSet::new();
+                for i in lists.into_iter().flatten() {
+                    if seen.insert(key(&i)) {
+                        out.push(i);
+                    }
+                }
+            }
+            SetOperator::Intersection => {
+                if let Some((first, rest)) = lists.split_first() {
+                    out = first
+                        .iter()
+                        .filter(|i| rest.iter().all(|l| in_list(l, i)))
+                        .cloned()
+                        .collect();
+                }
+            }
+            SetOperator::Complement => {
+                if let Some((first, rest)) = lists.split_first() {
+                    out = first
+                        .iter()
+                        .filter(|i| !rest.iter().any(|l| in_list(l, i)))
+                        .cloned()
+                        .collect();
                 }
             }
         }
-        Ok(items)
+        Ok(out)
     }
 
     /// `variable_object`: one item holding the variable's values.
