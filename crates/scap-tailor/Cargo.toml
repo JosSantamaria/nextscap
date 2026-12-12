@@ -1,0 +1,18 @@
+[package]
+name = "scap-tailor"
+description = "XCCDF tailoring: customize benchmark profiles, resolve effective state, write Tailoring files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+scap-parser = { version = "0.0.1", path = "../scap-parser" }
+
+[dev-dependencies]
+xml-hardened = { version = "0.0.1", path = "../xml-hardened" }

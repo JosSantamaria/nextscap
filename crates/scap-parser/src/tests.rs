@@ -219,3 +219,38 @@ fn external_real_datastreams_parse_without_errors() {
     }
     assert!(seen > 0, "no *-ds.xml files found");
 }
+
+#[test]
+fn tailoring_file_is_parsed() {
+    let x = r#"<Tailoring xmlns="http://checklists.nist.gov/xccdf/1.2" id="t1">
+  <benchmark href="ds.xml"/>
+  <version time="2026-12-12T00:00:00">1.0</version>
+  <Profile id="p_custom" extends="p_base">
+    <title override="true">Custom</title>
+    <description override="true">Hardened copy</description>
+    <select idref="r1" selected="false"/>
+    <set-value idref="v1">42</set-value>
+    <refine-rule idref="r2" severity="high"/>
+  </Profile>
+</Tailoring>"#;
+    let p = parse(x).unwrap();
+    let ScapDocument::Tailoring(t) = &p.value else {
+        panic!("not a tailoring");
+    };
+    assert_eq!(t.benchmark_href.as_deref(), Some("ds.xml"));
+    assert_eq!(t.version_time.as_deref(), Some("2026-12-12T00:00:00"));
+    let pr = &t.profiles[0];
+    assert_eq!(pr.extends.as_deref(), Some("p_base"));
+    assert_eq!(pr.description.as_deref(), Some("Hardened copy"));
+    assert!(!pr.selects[0].selected);
+    assert_eq!(pr.set_values[0].value, "42");
+    assert_eq!(pr.refine_rules[0].severity.as_deref(), Some("high"));
+    assert!(!p.diagnostics.has_errors());
+}
+
+#[test]
+fn group_selected_attribute_is_read() {
+    let x = xccdf(r#"<Group id="g" selected="false"><Rule id="r"/></Group>"#);
+    let p = parse(&x).unwrap();
+    assert!(!benchmark(&p).groups[0].selected);
+}

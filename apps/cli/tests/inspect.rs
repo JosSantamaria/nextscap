@@ -89,3 +89,188 @@ fn validate_sample_ok_and_broken_reports_error_with_position() {
     assert!(s.contains("error[DS-DANGLING-COMPONENT-REF]"));
     assert!(s.contains("1 error(s)"));
 }
+
+const SAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../content/samples/mini-datastream.xml"
+);
+const STRICT: &str = "xccdf_example_profile_strict";
+const RULE: &str = "xccdf_example_rule_ssh_root";
+const VALUE: &str = "xccdf_example_value_timeout";
+
+fn tmp_out(name: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("nextscap-test-{}-{name}", std::process::id()));
+    std::fs::remove_file(&p).ok();
+    p
+}
+
+#[test]
+fn list_shows_profiles_and_effective_rule_state() {
+    let out = bin().args(["list", SAMPLE, "profiles"]).output().unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    assert!(s.contains("xccdf_example_profile_base"));
+    assert!(s.contains(&format!(
+        "{STRICT}\tStrict\textends=xccdf_example_profile_base"
+    )));
+
+    // default: rule is not selected; under the strict profile (inherits base) it is, with severity high
+    let d = String::from_utf8(
+        bin()
+            .args(["list", SAMPLE, "rules"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert!(d.contains(&format!("{RULE}\t-\tmedium")));
+    let e = String::from_utf8(
+        bin()
+            .args(["list", SAMPLE, "rules", "--profile", STRICT])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert!(e.contains(&format!("{RULE}\tselected\thigh")));
+}
+
+#[test]
+fn tailor_writes_a_valid_file_and_refuses_to_overwrite() {
+    let out = tmp_out("t1.xml");
+    let o = out.to_str().unwrap();
+    let r = bin()
+        .args([
+            "tailor",
+            SAMPLE,
+            "--profile",
+            STRICT,
+            "--out",
+            o,
+            "--id",
+            "xccdf_t_profile_mine",
+        ])
+        .args([
+            "--set",
+            &format!("{VALUE}=300"),
+            "--deselect",
+            RULE,
+            "--title",
+            "Mine & <yours>",
+        ])
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(
+        String::from_utf8(r.stdout)
+            .unwrap()
+            .contains("0 of 1 rules selected")
+    );
+
+    let xml = std::fs::read_to_string(&out).unwrap();
+    assert!(xml.contains("Mine &amp; &lt;yours&gt;"));
+    assert!(xml.contains(&format!("<select idref=\"{RULE}\" selected=\"false\"/>")));
+
+    // validates, also against the benchmark
+    let v = bin()
+        .args(["validate", o, "--benchmark", SAMPLE])
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stdout));
+
+    // second run must not clobber the file
+    let again = bin()
+        .args(["tailor", SAMPLE, "--out", o, "--id", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1));
+    assert!(
+        String::from_utf8(again.stderr)
+            .unwrap()
+            .contains("already exists")
+    );
+    assert!(
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .contains("xccdf_t_profile_mine")
+    );
+    std::fs::remove_file(&out).ok();
+}
+
+#[test]
+fn tailor_rejects_bad_input_without_writing() {
+    for args in [
+        vec!["--profile", STRICT, "--select", "nope"],
+        vec!["--profile", "no_such_profile"],
+        vec!["--profile", STRICT, "--set", &format!("{VALUE}=abc")],
+        vec![
+            "--profile",
+            STRICT,
+            "--severity",
+            &format!("{RULE}=critical"),
+        ],
+        vec!["--id", "1 bad"],
+    ] {
+        let out = tmp_out("bad.xml");
+        let r = bin()
+            .args(["tailor", SAMPLE, "--out", out.to_str().unwrap()])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            r.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        assert!(!out.exists(), "{args:?} must not create a file");
+    }
+    // usage errors
+    assert_eq!(
+        bin()
+            .args(["tailor", SAMPLE])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        bin()
+            .args(["tailor", SAMPLE, "--out", "x.xml"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn validate_benchmark_flags_a_tampered_tailoring() {
+    let out = tmp_out("t2.xml");
+    let o = out.to_str().unwrap();
+    assert!(
+        bin()
+            .args(["tailor", SAMPLE, "--profile", STRICT, "--out", o])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let tampered = std::fs::read_to_string(&out).unwrap().replace(
+        "</Profile>",
+        "<select idref=\"ghost_rule\" selected=\"true\"/></Profile>",
+    );
+    std::fs::write(&out, tampered).unwrap();
+    let v = bin()
+        .args(["validate", o, "--benchmark", SAMPLE])
+        .output()
+        .unwrap();
+    std::fs::remove_file(&out).ok();
+    assert_eq!(v.status.code(), Some(1));
+    assert!(
+        String::from_utf8(v.stdout)
+            .unwrap()
+            .contains("TAILOR-UNKNOWN-IDREF")
+    );
+}

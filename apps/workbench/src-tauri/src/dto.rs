@@ -24,7 +24,7 @@ pub struct DocDto {
     pub name: String,
     /// File size in bytes.
     pub size: usize,
-    /// `datastream`, `xccdf`, `oval` or `cpe`.
+    /// `datastream`, `xccdf`, `tailoring`, `oval` or `cpe`.
     pub kind: &'static str,
     /// Components (a standalone XCCDF file yields exactly one).
     pub components: Vec<ComponentDto>,
@@ -320,6 +320,21 @@ pub fn build_doc(
         ScapDocument::Xccdf(b) => (
             "xccdf",
             vec![component_dto(&b.id, &ComponentContent::Xccdf(b.clone()))],
+        ),
+        ScapDocument::Tailoring(t) => (
+            "tailoring",
+            vec![ComponentDto {
+                id: t.id.clone(),
+                kind: "other",
+                summary: format!(
+                    "Tailoring for {}: {} profile(s)",
+                    t.benchmark_href
+                        .as_deref()
+                        .unwrap_or("(unspecified benchmark)"),
+                    t.profiles.len()
+                ),
+                benchmark: None,
+            }],
         ),
         ScapDocument::Oval(o) => (
             "oval",

@@ -18,3 +18,4 @@ path = "src/main.rs"
 [dependencies]
 xml-hardened = { version = "0.0.1", path = "../../crates/xml-hardened" }
 scap-parser = { version = "0.0.1", path = "../../crates/scap-parser" }
+scap-tailor = { version = "0.0.1", path = "../../crates/scap-tailor" }

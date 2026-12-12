@@ -64,6 +64,8 @@ pub struct Profile {
     pub id: String,
     /// Title.
     pub title: Option<String>,
+    /// Description text.
+    pub description: Option<String>,
     /// Id of the extended profile.
     pub extends: Option<String>,
     /// Abstract profiles cannot be selected directly.
@@ -121,6 +123,8 @@ pub struct Group {
     pub title: Option<String>,
     /// Parent group id.
     pub parent: Option<String>,
+    /// Default selection state (a deselected group deselects everything inside).
+    pub selected: bool,
     /// Source range.
     pub range: Range<usize>,
 }
@@ -263,4 +267,21 @@ impl DataStreamCollection {
     pub fn component(&self, id: &str) -> Option<&Component> {
         self.components.iter().find(|c| c.id == id)
     }
+}
+
+/// XCCDF `Tailoring` document: profiles that customize a benchmark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tailoring {
+    /// Tailoring id.
+    pub id: String,
+    /// `benchmark/@href` (reference to the benchmark file).
+    pub benchmark_href: Option<String>,
+    /// Version text.
+    pub version: Option<String>,
+    /// Version `time` attribute.
+    pub version_time: Option<String>,
+    /// Tailoring profiles.
+    pub profiles: Vec<Profile>,
+    /// Source range.
+    pub range: Range<usize>,
 }

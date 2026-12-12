@@ -10,7 +10,7 @@ use xml_hardened::roxmltree::Node;
 use crate::diag::{Diagnostics, Severity};
 use crate::model::{
     Benchmark, CheckRef, Group, IdRef, Profile, RefineRule, RefineValue, Rule, Select, SetValue,
-    Value,
+    Tailoring, Value,
 };
 
 pub(crate) const NS_XCCDF_12: &str = "http://checklists.nist.gov/xccdf/1.2";
@@ -223,6 +223,7 @@ fn parse_group(
         id: id.clone(),
         title: title_of(node),
         parent: parent.map(str::to_string),
+        selected: parse_bool(node.attribute("selected"), true),
         range: node.range(),
     });
     for child in elements(node).filter(|c| is_xccdf(*c)) {
@@ -325,17 +326,25 @@ fn idref_of(node: Node<'_, '_>, cx: &mut Cx) -> Option<IdRef> {
 }
 
 fn parse_profile(node: Node<'_, '_>, b: &mut Benchmark, cx: &mut Cx) {
+    if let Some(p) = parse_profile_node(node, cx) {
+        b.profiles.push(p);
+    }
+}
+
+pub(crate) fn parse_profile_node(node: Node<'_, '_>, cx: &mut Cx) -> Option<Profile> {
     check_children(
         node,
         &["select", "set-value", "refine-value", "refine-rule"],
         cx,
     );
-    let Some(id) = required_id(node, cx) else {
-        return;
-    };
+    let id = required_id(node, cx)?;
     let mut p = Profile {
         id,
         title: title_of(node),
+        description: elements(node)
+            .find(|c| is_xccdf(*c) && name(*c) == "description")
+            .map(text_of)
+            .filter(|t| !t.is_empty()),
         extends: attr(node, "extends"),
         is_abstract: parse_bool(node.attribute("abstract"), false),
         selects: Vec::new(),
@@ -383,7 +392,54 @@ fn parse_profile(node: Node<'_, '_>, b: &mut Benchmark, cx: &mut Cx) {
             _ => {}
         }
     }
-    b.profiles.push(p);
+    Some(p)
+}
+
+pub(crate) fn parse_tailoring(node: Node<'_, '_>, cx: &mut Cx) -> Tailoring {
+    check_children(node, &["benchmark", "Profile"], cx);
+    let mut t = Tailoring {
+        id: node.attribute("id").unwrap_or_default().to_string(),
+        benchmark_href: None,
+        version: None,
+        version_time: None,
+        profiles: Vec::new(),
+        range: node.range(),
+    };
+    if t.id.is_empty() {
+        cx.diags.push(
+            Severity::Error,
+            "XCCDF-MISSING-ID",
+            "<Tailoring> without id attribute",
+            Some(node.range()),
+        );
+    }
+    for c in elements(node).filter(|c| is_xccdf(*c)) {
+        match name(c) {
+            "benchmark" => t.benchmark_href = attr(c, "href"),
+            "version" => {
+                t.version = Some(text_of(c));
+                t.version_time = attr(c, "time");
+            }
+            "Profile" => {
+                if let Some(p) = parse_profile_node(c, cx) {
+                    t.profiles.push(p);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut seen = HashSet::new();
+    for p in &t.profiles {
+        if !seen.insert(p.id.as_str()) {
+            cx.diags.push(
+                Severity::Error,
+                "XCCDF-DUPLICATE-ID",
+                format!("duplicate profile id '{}' in tailoring", p.id),
+                Some(p.range.clone()),
+            );
+        }
+    }
+    t
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

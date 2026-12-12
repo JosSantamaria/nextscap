@@ -17,6 +17,7 @@ name = "nextscap-cli"
 version = "0.0.1"
 dependencies = [
  "scap-parser",
+ "scap-tailor",
  "xml-hardened",
 ]
 
@@ -33,6 +34,14 @@ dependencies = [
 name = "scap-parser"
 version = "0.0.1"
 dependencies = [
+ "xml-hardened",
+]
+
+[[package]]
+name = "scap-tailor"
+version = "0.0.1"
+dependencies = [
+ "scap-parser",
  "xml-hardened",
 ]
 

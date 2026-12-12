@@ -37,6 +37,8 @@ pub enum ScapDocument {
     DataStream(DataStreamCollection),
     /// Standalone XCCDF Benchmark.
     Xccdf(Box<Benchmark>),
+    /// Standalone XCCDF Tailoring file.
+    Tailoring(Box<Tailoring>),
     /// Standalone OVAL definitions file.
     Oval(OvalSummary),
     /// Standalone CPE dictionary.
@@ -96,6 +98,8 @@ pub fn parse_document(input: &[u8], limits: &Limits) -> Result<Parsed<ScapDocume
         let b = xccdf::parse_benchmark(root, &mut cx);
         xccdf::validate_benchmark(&b, &mut cx);
         ScapDocument::Xccdf(Box::new(b))
+    } else if xccdf::is_xccdf(root) && local == "Tailoring" {
+        ScapDocument::Tailoring(Box::new(xccdf::parse_tailoring(root, &mut cx)))
     } else if ns == Some(datastream::NS_OVAL_DEF) && local == "oval_definitions" {
         ScapDocument::Oval(datastream::parse_oval_root(root))
     } else if ns == Some(datastream::NS_CPE_DICT) && local == "cpe-list" {

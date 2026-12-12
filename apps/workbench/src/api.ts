@@ -76,7 +76,7 @@ export interface ComponentDto {
 export interface DocDto {
   name: string;
   size: number;
-  kind: "datastream" | "xccdf" | "oval" | "cpe";
+  kind: "datastream" | "xccdf" | "tailoring" | "oval" | "cpe";
   components: ComponentDto[];
   diagnostics: DiagDto[];
   diagnosticsTruncated: boolean;

@@ -3,6 +3,8 @@
 
 //! `nextscap` command line interface.
 
+mod cmds;
+
 use std::fs::File;
 use std::io::Read;
 use std::process::ExitCode;
@@ -17,7 +19,15 @@ nextscap - next-generation SCAP toolkit (pre-alpha)
 
 USAGE:
     nextscap inspect <file.xml>   Safely parse an XML/SCAP file and print its structure
-    nextscap validate <file.xml>  Parse and validate SCAP content (DataStream, XCCDF, OVAL, CPE)
+    nextscap validate <file.xml> [--benchmark <file>]
+                                  Parse and validate SCAP content (DataStream, XCCDF, Tailoring,
+                                  OVAL, CPE). With --benchmark, also checks a Tailoring file
+                                  against that benchmark
+    nextscap list <file> profiles|rules|values [--profile ID]
+                                  List benchmark items (rules show the effective state under a profile)
+    nextscap tailor <file> --out <tailoring.xml> [--profile ID] [--id ID] [--title T]
+                    [--select RULE] [--deselect RULE] [--set VALUE=X] [--severity RULE=LEVEL] [--force]
+                                  Create an XCCDF Tailoring file customizing a profile
     nextscap --version            Print version
     nextscap --help               Print this help
 
@@ -41,26 +51,15 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["inspect", path] => run_inspect(path),
-        ["validate", path] => run_validate(path),
+        ["validate", path] => run_validate(path, None),
+        ["validate", path, "--benchmark", bench] => run_validate(path, Some(bench)),
+        ["list", rest @ ..] => cmds::list(rest),
+        ["tailor", rest @ ..] => cmds::tailor(rest),
         _ => {
             eprint!("{USAGE}");
             ExitCode::from(2)
         }
     }
-}
-
-/// Reads at most `max_bytes + 1` so oversized input is detected without
-/// loading an unbounded file into memory.
-fn read_bounded(path: &str, limits: &Limits) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|e| format!("cannot open {path}: {e}"))?;
-    let cap = u64::try_from(limits.max_bytes)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let mut data = Vec::new();
-    file.take(cap)
-        .read_to_end(&mut data)
-        .map_err(|e| format!("cannot read {path}: {e}"))?;
-    Ok(data)
 }
 
 fn print_diagnostics(source: &str, d: &Diagnostics) {
@@ -83,9 +82,9 @@ fn print_diagnostics(source: &str, d: &Diagnostics) {
     }
 }
 
-fn run_validate(path: &str) -> ExitCode {
+fn run_validate(path: &str, benchmark: Option<&str>) -> ExitCode {
     let limits = Limits::default();
-    let data = match read_bounded(path, &limits) {
+    let data = match cmds::read_bounded(path, &limits) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("error: {e}");
@@ -148,6 +147,12 @@ fn run_validate(path: &str) -> ExitCode {
             b.rules.len(),
             b.values.len()
         ),
+        ScapDocument::Tailoring(t) => println!(
+            "type: XCCDF Tailoring '{}', {} profile(s), benchmark href: {}",
+            t.id,
+            t.profiles.len(),
+            t.benchmark_href.as_deref().unwrap_or("(none)")
+        ),
         ScapDocument::Oval(o) => println!(
             "type: OVAL definitions, {} definitions, {} tests",
             o.definitions, o.tests
@@ -157,14 +162,40 @@ fn run_validate(path: &str) -> ExitCode {
     // Offsets are byte offsets into the exact bytes that were parsed (valid UTF-8).
     let source = String::from_utf8_lossy(&data);
     print_diagnostics(&source, &parsed.diagnostics);
+    let mut cross_errors = 0usize;
+    if let (Some(bench_path), ScapDocument::Tailoring(t)) = (benchmark, &parsed.value) {
+        match cmds::load(bench_path).and_then(|b| cmds::benchmark_of(&b.value).cloned()) {
+            Ok(b) => {
+                for p in &t.profiles {
+                    let tp = scap_tailor::TailoredProfile::from(p);
+                    let d = scap_tailor::validate(&b, &tp);
+                    for item in d.items() {
+                        println!("error[{}] profile '{}': {}", item.code, p.id, item.message);
+                    }
+                    cross_errors += d.count(Severity::Error);
+                    if let Err(e) = scap_tailor::resolve(&b, &tp) {
+                        println!("error[TAILOR-RESOLVE] profile '{}': {e}", p.id);
+                        cross_errors += 1;
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(1);
+            }
+        }
+    } else if benchmark.is_some() {
+        eprintln!("error: --benchmark only applies to Tailoring files");
+        return ExitCode::from(2);
+    }
     let d = &parsed.diagnostics;
     println!(
         "result: {} error(s), {} warning(s), {} info",
-        d.count(Severity::Error),
+        d.count(Severity::Error) + cross_errors,
         d.count(Severity::Warning),
         d.count(Severity::Info)
     );
-    if d.has_errors() {
+    if d.has_errors() || cross_errors > 0 {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
