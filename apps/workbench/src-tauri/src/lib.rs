@@ -10,6 +10,7 @@
 
 mod content;
 mod dto;
+mod scan;
 mod tailoring;
 
 use std::io::Read;
@@ -32,6 +33,8 @@ pub(crate) struct Loaded {
     pub(crate) benchmarks: dto::Benchmarks,
     /// Benchmark (component id) that tailoring and previews apply to.
     pub(crate) active: String,
+    /// Where OVAL documents for scanning come from.
+    pub(crate) source: scan::ScanSource,
     /// Tailoring file loaded on top of the benchmark (its profiles are listed with the
     /// benchmark's own, as SCAP Workbench does).
     pub(crate) tailoring: Option<tailoring::TailoringLoaded>,
@@ -44,6 +47,8 @@ pub(crate) struct Inner {
     pub(crate) tailor: Option<tailoring::Tailor>,
     /// Archive downloaded by the content library, waiting for the user to pick files from it.
     pub(crate) pending_archive: Option<std::path::PathBuf>,
+    /// The last finished scan, kept until saved or replaced.
+    pub(crate) last_scan: Option<scan::LastScan>,
 }
 
 /// Files passed on the command line (`nextscap-workbench content.xml [tailoring.xml]`). They come
@@ -92,6 +97,12 @@ fn load_file(path: &Path, as_overlay: bool) -> Result<Opened, String> {
         )));
     }
     let (doc, benchmarks) = dto::build_from(name, &bytes, &parsed)?;
+    let source = match &parsed.value {
+        scap_parser::ScapDocument::DataStream(c) => {
+            scan::ScanSource::DataStream(std::sync::Arc::new(scap_scan::DataStreamSource::new(c)))
+        }
+        _ => scan::ScanSource::Directory(path.parent().map(std::path::Path::to_path_buf)),
+    };
     Ok(Opened::Document(Box::new((
         doc,
         Loaded {
@@ -102,6 +113,7 @@ fn load_file(path: &Path, as_overlay: bool) -> Result<Opened, String> {
                 .map(|(id, _)| id.clone())
                 .unwrap_or_default(),
             benchmarks,
+            source,
             tailoring: None,
         },
     ))))
@@ -285,6 +297,7 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(scan::CancelFlag::default())
         .manage(StartupFile(
             std::env::args_os()
                 .skip(1)
@@ -318,7 +331,11 @@ pub fn run() {
             content::content_open_file,
             content::content_fetch,
             content::content_extract,
-            content::content_discard
+            content::content_discard,
+            scan::scan_context,
+            scan::scan_start,
+            scan::scan_cancel,
+            scan::scan_save_results
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

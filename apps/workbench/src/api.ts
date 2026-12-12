@@ -296,3 +296,61 @@ export async function onContentProgress(
   const { listen } = await import("@tauri-apps/api/event");
   return listen<[number, number | null]>("content-progress", (e) => cb(e.payload[0], e.payload[1]));
 }
+
+// ── scan ──────────────────────────────────────────────────────────────────
+
+export interface ScanKind {
+  name: string;
+  count: number;
+  implemented: boolean;
+}
+
+export interface ScanContext {
+  hostOs: string;
+  rulesSelected: number;
+  withOval: number;
+  withoutOval: number;
+  definitions: number;
+  supportedDefinitions: number;
+  ratio: number;
+  kinds: ScanKind[];
+  blockers: [string, number][];
+}
+
+export type RuleResultName = "pass" | "fail" | "error" | "unknown" | "notapplicable" | "notchecked";
+
+export interface ScanOutcome {
+  ruleId: string;
+  title: string | null;
+  severity: string | null;
+  result: RuleResultName;
+  messages: string[];
+}
+
+export interface ScanReport {
+  profileId: string;
+  startedAt: string;
+  finishedAt: string;
+  /** False when the scan was cancelled: partial results, not saveable. */
+  complete: boolean;
+  counts: Record<RuleResultName, number>;
+  score: number | null;
+  outcomes: ScanOutcome[];
+}
+
+export const scanContext = (componentId: string, profileId: string): Promise<ScanContext> =>
+  invoke<ScanContext>("scan_context", { componentId, profileId });
+export const scanStart = (componentId: string, profileId: string): Promise<ScanReport> =>
+  invoke<ScanReport>("scan_start", { componentId, profileId });
+export const scanCancel = (): Promise<void> => invoke<void>("scan_cancel");
+export const scanSaveResults = (): Promise<string | null> => invoke<string | null>("scan_save_results");
+
+/** Scan progress events. Returns an unsubscribe function. */
+export async function onScanProgress(
+  cb: (p: { done: number; total: number; ruleId: string; result: RuleResultName }) => void,
+): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ done: number; total: number; ruleId: string; result: RuleResultName }>("scan-progress", (e) =>
+    cb(e.payload),
+  );
+}

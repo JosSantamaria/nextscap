@@ -63,6 +63,11 @@ pub struct TailoringDto {
 }
 
 impl TailoringLoaded {
+    /// The profiles of the loaded file.
+    pub(crate) fn profiles(&self) -> &[TailoredProfile] {
+        &self.profiles
+    }
+
     pub(crate) fn from_parsed(
         name: &str,
         t: &scap_parser::Tailoring,
@@ -734,10 +739,12 @@ mod tests {
                 bytes: MINI.as_bytes().to_vec(),
                 benchmarks: Vec::new(),
                 active: String::new(),
+                source: crate::scan::ScanSource::default(),
                 tailoring: None,
             }),
             tailor: None,
             pending_archive: None,
+            last_scan: None,
         };
         let (xml, name) = tailoring_xml(&inner, &t);
         assert_eq!(name, "xccdf_t_profile_mine.xml");

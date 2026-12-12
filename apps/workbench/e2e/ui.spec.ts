@@ -608,3 +608,60 @@ test.describe("content library", () => {
     await expect(dlg.getByRole("button", { name: "Download latest…" })).toBeDisabled();
   });
 });
+test.describe("scan panel", () => {
+  const setup = async (page: import("@playwright/test").Page, complete: boolean) => {
+    await page.addInitScript((isComplete: boolean) => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (c: string, a?: unknown) => Promise<unknown> };
+        __saved: number;
+      };
+      w.__saved = 0;
+      const base = w.__TAURI_INTERNALS__.invoke;
+      const counts = { pass: 1, fail: 1, error: 0, unknown: 1, notapplicable: 0, notchecked: 0 };
+      w.__TAURI_INTERNALS__.invoke = async (cmd: string, args?: unknown) => {
+        switch (cmd) {
+          case "scan_context":
+            return { hostOs: "macos", rulesSelected: 3, withOval: 3, withoutOval: 0, definitions: 4,
+              supportedDefinitions: 3, ratio: 0.75, kinds: [{ name: "partition", count: 1, implemented: false }], blockers: [] };
+          case "scan_start":
+            return { profileId: "p", startedAt: "t", finishedAt: "t", complete: isComplete, counts, score: 50,
+              outcomes: [
+                { ruleId: "r_pass", title: "Passing rule", severity: "low", result: "pass", messages: [] },
+                { ruleId: "r_fail", title: "Failing rule", severity: "high", result: "fail", messages: ["bad value"] },
+                { ruleId: "r_unk", title: "Unknown rule", severity: null, result: "unknown", messages: ["not supported"] },
+              ] };
+          case "scan_save_results": w.__saved++; return "results.xml";
+          case "scan_cancel": return null;
+          case "plugin:event|listen": return 1;
+          case "plugin:event|unlisten": return null;
+          default: return base(cmd, args);
+        }
+      };
+    }, complete);
+    await page.reload();
+    await page.getByRole("button", { name: "Open SCAP file…" }).first().click();
+    await page.getByRole("button", { name: "Scan…" }).click();
+  };
+  test("shows coverage, filters results and saves", async ({ page }) => {
+    await setup(page, true);
+    const dlg = page.getByRole("dialog", { name: "Scan this computer" });
+    await expect(dlg).toContainText("3 of 4");
+    await expect(dlg).toContainText("75%");
+    await expect(dlg).toContainText("partition (1)");
+    await dlg.getByRole("button", { name: "Scan", exact: true }).click();
+    const res = dlg.getByRole("region", { name: "Scan results" });
+    await expect(res).toContainText("Failing rule");
+    await res.getByRole("button", { name: "Fail 1" }).click();
+    await expect(res).not.toContainText("Passing rule");
+    await res.getByRole("button", { name: "Save results…" }).click();
+    await expect(res).toContainText("Saved results.xml");
+    expect(await page.evaluate(() => (window as unknown as { __saved: number }).__saved)).toBe(1);
+  });
+  test("a cancelled scan cannot be saved", async ({ page }) => {
+    await setup(page, false);
+    const dlg = page.getByRole("dialog", { name: "Scan this computer" });
+    await dlg.getByRole("button", { name: "Scan", exact: true }).click();
+    await expect(dlg).toContainText("cancelled");
+    await expect(dlg.getByRole("button", { name: "Save results…" })).toBeDisabled();
+  });
+});

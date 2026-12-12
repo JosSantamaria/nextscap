@@ -63,6 +63,9 @@ pub struct ScanReport {
     pub started: String,
     /// End time.
     pub finished: String,
+    /// False when the scan was cancelled before every selected rule ran. Partial results are
+    /// for viewing only and are not written as an XCCDF results file.
+    pub complete: bool,
     /// Selected rules, in benchmark order.
     pub outcomes: Vec<RuleOutcome>,
 }

@@ -71,7 +71,7 @@ fn run_scan(root: &Path) -> ScanReport {
     let eff = resolve(b, &profile).unwrap();
     let source = DataStreamSource::new(&l.collection);
     let system = LocalSystem::with_root(root, Box::new(NoCommands));
-    scan(b, "p", &eff, &source, &system, &mut |_| {})
+    scan(b, "p", &eff, &source, &system, &mut |_| true)
 }
 
 fn result_of(r: &ScanReport, id: &str) -> RuleResult {
@@ -148,7 +148,8 @@ fn progress_is_reported_for_every_rule() {
     let system = LocalSystem::with_root(&r, Box::new(NoCommands));
     let mut seen = Vec::new();
     let report = scan(b, "p", &eff, &source, &system, &mut |p| {
-        seen.push((p.done, p.total))
+        seen.push((p.done, p.total));
+        true
     });
     assert_eq!(seen.len(), report.outcomes.len());
     assert_eq!(seen.first(), Some(&(1, 6)));
@@ -192,6 +193,7 @@ fn score_is_none_when_nothing_was_counted() {
         profile_id: "p".into(),
         started: "t".into(),
         finished: "t".into(),
+        complete: true,
         outcomes: vec![RuleOutcome {
             rule_id: "r".into(),
             title: None,
@@ -234,4 +236,38 @@ fn directory_source_only_reads_plain_file_names_next_to_the_benchmark() {
     }
     let _ = fs::remove_file(dir.parent().unwrap().join("outside-oval.xml"));
     let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_scan_can_be_cancelled_and_is_then_marked_incomplete() {
+    let r = root("cancel");
+    let l = load();
+    let b = benchmark(&l);
+    let eff = resolve(b, &TailoredProfile::from(&b.profiles[0])).unwrap();
+    let source = DataStreamSource::new(&l.collection);
+    let system = LocalSystem::with_root(&r, Box::new(NoCommands));
+    let report = scan(b, "p", &eff, &source, &system, &mut |p| p.done < 2);
+    assert_eq!(report.outcomes.len(), 2);
+    assert!(!report.complete);
+    // stopping on the very last rule loses nothing
+    let report = scan(b, "p", &eff, &source, &system, &mut |p| p.done < p.total);
+    assert!(report.complete);
+    assert_eq!(report.outcomes.len(), 6);
+    let _ = fs::remove_dir_all(r);
+}
+
+#[test]
+fn profile_coverage_counts_what_this_version_can_evaluate() {
+    let l = load();
+    let b = benchmark(&l);
+    let eff = resolve(b, &TailoredProfile::from(&b.profiles[0])).unwrap();
+    let source = DataStreamSource::new(&l.collection);
+    let c = profile_coverage(b, &eff, &source);
+    assert_eq!(c.rules_selected, 6);
+    // r_ssh, r_tmout, r_unsup have OVAL we can read; r_missing's file is not in the data stream;
+    // r_manual and r_sce have no OVAL check
+    assert_eq!(c.with_oval, 3);
+    assert_eq!(c.without_oval, 3);
+    assert_eq!((c.definitions, c.supported_definitions), (3, 2));
+    assert_eq!(c.kinds["partition"], (1, false));
 }

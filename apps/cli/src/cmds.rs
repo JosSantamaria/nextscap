@@ -442,7 +442,7 @@ pub fn scan(args: &[&str]) -> ExitCode {
         &effective,
         content.source.as_ref(),
         &system,
-        &mut |_| {},
+        &mut |_| true,
     );
 
     let mut out = String::new();
@@ -558,63 +558,15 @@ pub fn oval_coverage(args: &[&str]) -> ExitCode {
         Ok(e) => e,
         Err(e) => return fail(&e.to_string()),
     };
-    let selected: std::collections::HashSet<&str> = effective
-        .rules
-        .iter()
-        .filter(|r| r.selected)
-        .map(|r| r.id.as_str())
-        .collect();
-
-    // Group the OVAL definitions the selected rules point at by document.
-    let mut groups: Vec<(std::sync::Arc<oval_engine::Oval>, Vec<String>)> = Vec::new();
-    let (mut with_oval, mut without) = (0usize, 0usize);
-    for rule in content
-        .benchmark
-        .rules
-        .iter()
-        .filter(|r| selected.contains(r.id.as_str()))
-    {
-        let check = rule.checks.iter().find(|c| {
-            c.system.as_deref() == Some("http://oval.mitre.org/XMLSchema/oval-definitions-5")
-        });
-        let Some((href, name)) = check.and_then(|c| Some((c.href.as_deref()?, c.name.as_deref()?)))
-        else {
-            without += 1;
-            continue;
-        };
-        let Some(oval) = content.source.oval_for(href) else {
-            without += 1;
-            continue;
-        };
-        with_oval += 1;
-        match groups
-            .iter_mut()
-            .find(|(o, _)| std::sync::Arc::ptr_eq(o, &oval))
-        {
-            Some((_, ids)) => ids.push(name.to_string()),
-            None => groups.push((oval, vec![name.to_string()])),
-        }
-    }
-    let mut total = oval_engine::Coverage::default();
-    for (oval, ids) in &groups {
-        let c = oval_engine::coverage(oval, Some(ids));
-        total.definitions += c.definitions;
-        total.supported_definitions += c.supported_definitions;
-        for (k, (n, ok)) in c.kinds {
-            let e = total.kinds.entry(k).or_insert((0, ok));
-            e.0 += n;
-        }
-        for (k, n) in c.blockers {
-            *total.blockers.entry(k).or_default() += n;
-        }
-    }
+    let total = scap_scan::profile_coverage(content.benchmark, &effective, content.source.as_ref());
     let mut out = String::new();
     let _ = writeln!(out, "profile: {}", profile.id);
-    let _ = writeln!(out, "rules selected: {}", selected.len());
-    let _ = writeln!(out, "  with an OVAL check we can read: {with_oval}");
+    let _ = writeln!(out, "rules selected: {}", total.rules_selected);
+    let _ = writeln!(out, "  with an OVAL check we can read: {}", total.with_oval);
     let _ = writeln!(
         out,
-        "  without one (manual, SCE, OCIL, missing content): {without}"
+        "  without one (manual, SCE, OCIL, missing content): {}",
+        total.without_oval
     );
     let _ = writeln!(
         out,

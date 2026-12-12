@@ -41,6 +41,8 @@ serde_json = "1"
 xml-hardened = { version = "0.0.1", path = "../../../crates/xml-hardened" }
 scap-parser = { version = "0.0.1", path = "../../../crates/scap-parser" }
 scap-tailor = { version = "0.0.1", path = "../../../crates/scap-tailor" }
+scap-scan = { version = "0.0.1", path = "../../../crates/scap-scan" }
+oval-engine = { version = "0.0.1", path = "../../../crates/oval-engine" }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 sha2 = "0.11.3"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

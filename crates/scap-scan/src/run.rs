@@ -76,14 +76,15 @@ fn run_check(
 
 /// Runs every selected rule of `effective` against `system`.
 ///
-/// `progress` is called after each rule. The scan itself never stops early on an error.
+/// `progress` is called after each rule; return `false` from it to cancel. A cancelled scan
+/// is returned with `complete == false`. Errors in one rule never stop the scan.
 pub fn scan(
     benchmark: &Benchmark,
     profile_id: &str,
     effective: &Effective,
     source: &dyn OvalSource,
     system: &dyn System,
-    progress: &mut dyn FnMut(Progress),
+    progress: &mut dyn FnMut(Progress) -> bool,
 ) -> ScanReport {
     let started = utc_now_iso();
     let by_id: HashMap<&str, &scap_parser::Rule> =
@@ -91,6 +92,7 @@ pub fn scan(
     let selected: Vec<_> = effective.rules.iter().filter(|r| r.selected).collect();
     let total = selected.len();
     let mut outcomes = Vec::with_capacity(total);
+    let mut complete = true;
     for (i, er) in selected.iter().enumerate() {
         let rule = by_id.get(er.id.as_str());
         let (result, messages) = match rule {
@@ -117,12 +119,6 @@ pub fn scan(
                 }
             },
         };
-        progress(Progress {
-            done: i + 1,
-            total,
-            rule_id: er.id.clone(),
-            result,
-        });
         outcomes.push(RuleOutcome {
             rule_id: er.id.clone(),
             title: rule.and_then(|r| r.title.clone()),
@@ -130,12 +126,23 @@ pub fn scan(
             result,
             messages,
         });
+        let keep_going = progress(Progress {
+            done: i + 1,
+            total,
+            rule_id: er.id.clone(),
+            result,
+        });
+        if !keep_going && i + 1 < total {
+            complete = false;
+            break;
+        }
     }
     ScanReport {
         benchmark_id: benchmark.id.clone(),
         profile_id: profile_id.to_string(),
         started,
         finished: utc_now_iso(),
+        complete,
         outcomes,
     }
 }

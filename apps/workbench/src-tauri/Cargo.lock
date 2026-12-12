@@ -1968,7 +1968,9 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "nextscap-workbench"
 version = "0.0.1"
 dependencies = [
+ "oval-engine",
  "scap-parser",
+ "scap-scan",
  "scap-tailor",
  "serde",
  "serde_json",
@@ -2720,6 +2722,16 @@ name = "scap-parser"
 version = "0.0.1"
 dependencies = [
  "oval-engine",
+ "xml-hardened",
+]
+
+[[package]]
+name = "scap-scan"
+version = "0.0.1"
+dependencies = [
+ "oval-engine",
+ "scap-parser",
+ "scap-tailor",
  "xml-hardened",
 ]
 

@@ -29,6 +29,7 @@ import {
   tailoringDeleteProfile,
 } from "./api";
 import { ContentLibrary } from "./ContentLibrary";
+import { ScanPanel } from "./ScanPanel";
 import { Diagnostics } from "./Diagnostics";
 import { SourceView } from "./SourceView";
 import { Splitter } from "./Splitter";
@@ -75,6 +76,7 @@ export function App() {
   const [tailoringInfo, setTailoringInfo] = useState<TailoringDto | null>(null);
   const [startBase, setStartBase] = useState<string | undefined>(undefined);
   const [library, setLibrary] = useState(false);
+  const [scanning, setScanning] = useState(false);
   const [activeId, setActiveId] = useState<string>("");
   const [previewProfile, setPreviewProfile] = useState<string>("");
   const [previewIds, setPreviewIds] = useState<Set<string> | null>(null);
@@ -404,6 +406,11 @@ export function App() {
           Get content…
         </button>
         {benchComp?.benchmark && (
+          <button onClick={() => setScanning(true)} disabled={busy}>
+            Scan…
+          </button>
+        )}
+        {benchComp?.benchmark && (
           <button onClick={() => guarded(() => void onLoadTailoring())} disabled={busy}>
             Load tailoring…
           </button>
@@ -443,6 +450,14 @@ export function App() {
               applyOutcome(o);
             })
           }
+        />
+      )}
+      {scanning && benchComp && (
+        <ScanPanel
+          componentId={benchComp.id}
+          profiles={profileOptions}
+          initialProfile={previewProfile || profileOptions[0]?.id || ""}
+          onClose={() => setScanning(false)}
         />
       )}
       {tailor && (
