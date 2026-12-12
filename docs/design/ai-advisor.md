@@ -33,12 +33,32 @@ before they apply it.
 - Benchmark text is untrusted input (prompt injection): it is sent as data, never as instructions.
 - What leaves the machine is shown before sending: rule ids, titles, descriptions, the environment
   facts the user typed. No file contents, hostnames, IPs or scan results unless the user opts in.
-- Providers are bring-your-own-key (Anthropic, OpenAI, Azure OpenAI) or local (Ollama, vLLM).
-  Keys live in the OS keychain. Per-session spend and token limits.
+- Providers are local first (Ollama), then bring-your-own-key (Anthropic, Google, OpenAI) later.
+  Keys live in the OS keychain. Per-session spend and token limits apply to cloud providers.
 - Calls are made from Rust to an allowlisted host. The webview keeps `connect-src` closed.
 - The catalog and prompts are versioned, and a small evaluation set of known cases guards regressions.
 
-## Open questions
+## Provider plan
+1. **Ollama (first, and enough to start).** Local HTTP API on `127.0.0.1:11434`; nothing leaves the
+   machine, so it works air-gapped. The user picks an installed model; the app lists them and never
+   downloads models by itself. The endpoint is configurable but must be loopback unless the user
+   explicitly allows a LAN host.
+2. **Cloud providers, later:** Anthropic (Claude), Google (Gemini), OpenAI. Same `Provider` trait in
+   Rust, one adapter each, allowlisted host per adapter, off by default, key from the keychain.
+3. The UI only talks to a Rust command (`advisor_review`); it never holds keys or URLs.
 
-- Which providers first, and is a local model required for air-gapped use from the start?
+## Interface (draft)
+- `trait Provider { fn complete(&self, req: Request) -> Result<Response, ProviderError> }` with a
+  structured-output request (JSON schema) and a hard timeout and size cap.
+- A response that fails schema validation, or names a rule id not in the benchmark, is discarded and
+  reported as "unusable answer", never shown as advice.
+- Small local models are less reliable: the deterministic catalog is always shown, and LLM text is
+  labelled as a suggestion.
+
+## Testing
+- A fixed evaluation set of rules with expected risk tags, run against a provider on demand.
+- Differential check of scan results against OpenSCAP on a Linux CI job (same content, same
+  profile, compare per-rule results). macOS cannot do this: Linux probes report unknown there.
+
+## Open questions
 - Who curates the risk catalog, and under which license is it published?
